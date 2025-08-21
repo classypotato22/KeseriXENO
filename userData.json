@@ -1,0 +1,22 @@
+{
+  "1391332039952830548": {
+    "cash": 200,
+    "bank": 0,
+    "wins": {
+      "blackjack": 2,
+      "slots": 0,
+      "roulette": 0,
+      "russian": 0
+    }
+  },
+  "940130124651696139": {
+    "cash": 1000,
+    "bank": 0,
+    "wins": {
+      "blackjack": 11,
+      "slots": 0,
+      "roulette": 0,
+      "russian": 0
+    }
+  }
+}

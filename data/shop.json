@@ -1,0 +1,34 @@
+{
+  "Chicken": {
+    "name": "Chicken",
+    "description": "A fighting chicken! Max 3 per player. Each chicken can fight 6 times before dying. Stats are randomly generated on purchase.",
+    "price": 100,
+    "icon": "🐔",
+    "stock_remaining": -1,
+    "usable": false,
+    "sellable": true,
+    "role_required": null,
+    "role_given": null,
+    "role_removed": null,
+    "required_balance": 0,
+    "time_limited": false,
+    "time_duration": null,
+    "usage_message": null
+  },
+  "w": {
+    "name": "w",
+    "description": "w",
+    "price": 100,
+    "icon": "de",
+    "stock_remaining": -1,
+    "usable": true,
+    "sellable": true,
+    "role_required": null,
+    "role_given": null,
+    "role_removed": null,
+    "required_balance": 0,
+    "time_limited": false,
+    "time_duration": null,
+    "usage_message": null
+  }
+}
