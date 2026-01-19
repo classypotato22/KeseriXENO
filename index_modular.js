@@ -5,7 +5,7 @@ require("dotenv").config();
 
 // Import existing game modules
 const blackjack = require("./games/blackjack");
-const slots = require("./games/slots");
+const slotmachine = require("./games/slotmachine");
 const roulette = require("./games/roulette");
 const russian = require("./games/russianroulette");
 const shopSystem = require("./games/shop");

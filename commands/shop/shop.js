@@ -5,19 +5,13 @@ module.exports = {
   description: 'Shop and inventory management commands',
   category: 'economy',
   
-  async execute(message, args, client, { shopSystem, chickenFightEnabled, userData, saveData, addChicken, handleRoleChanges, findMatchingItems, createItemSuggestionEmbed, extractRoleId }) {
+  async execute(message, args, client, { shopSystem, userData, saveData, handleRoleChanges, findMatchingItems, createItemSuggestionEmbed, extractRoleId, updateLeaderboardForUser }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
 
     // 🛍️ View shop
     if (command === "!shop") {
-      const availableItems = Object.entries(shopSystem.shop).filter(([itemName, info]) => {
-        // Hide chicken item if chicken fighting is disabled
-        if (itemName.toLowerCase() === "chicken" && !chickenFightEnabled[message.guild.id]) {
-          return false;
-        }
-        return true;
-      });
+      const availableItems = Object.entries(shopSystem.shop);
 
       if (availableItems.length === 0) {
         return message.reply("🛍️ Shop is empty!");
@@ -70,27 +64,9 @@ module.exports = {
 
         userData[userId].cash -= price;
         saveData();
-
-        // Special handling for chickens
-        if (selectedItem.toLowerCase() === "chicken") {
-          // Check if chicken fighting is enabled
-          if (!chickenFightEnabled[message.guild.id]) {
-            // Refund the money
-            userData[userId].cash += price;
-            saveData();
-            return message.reply("❌ Chicken fighting is not enabled in this server! Ask an admin to enable it with `!enablechickenfight`.");
-          }
-          
-          const chickenResult = addChicken(userId);
-          if (!chickenResult.success) {
-            // Refund the money if chicken addition failed
-            userData[userId].cash += price;
-            saveData();
-            return message.reply(chickenResult.message);
-          }
-          
-          return message.reply(`✅ You bought a **Chicken** for $${price}!\n\n${chickenResult.message}`);
-        }
+        
+        // Update leaderboard cache
+        await updateLeaderboardForUser(userId, client.guilds.cache);
 
         // Enhanced usable system handling
         if (result.immediateUse) {

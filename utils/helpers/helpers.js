@@ -123,7 +123,7 @@ module.exports = {
         bank: 0,
         wins: {
           blackjack: 0,
-          slots: 0,
+          slotmachine: 0,
           roulette: 0,
           russian: 0
         }
@@ -143,7 +143,7 @@ module.exports = {
     if (!userData[userId].wins) {
       userData[userId].wins = {
         blackjack: 0,
-        slots: 0,
+        slotmachine: 0,
         roulette: 0,
         russian: 0
       };

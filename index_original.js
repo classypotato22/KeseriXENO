@@ -1783,134 +1783,189 @@ Use \`!roulette <amount> <bet>\` to place your bet
       );
     }
 
-    let leaderboard = [];
-
-    for (const [userId, data] of Object.entries(userData)) {
-      let value = 0;
-
-      if (category === "money") {
-        // Calculate total wealth (cash + bank)
-        const cash = data.cash || 0;
-        const bank = data.bank || 0;
-        const oldBalance = data.balance || 0; // For backwards compatibility
-        value = cash + bank + oldBalance;
-      } else {
-        value = data.wins?.[category] || 0;
+    try {
+      // Fetch all guild members efficiently - builds a Map of member IDs for O(1) lookup
+      let guildMembers;
+      try {
+          guildMembers = await message.guild.members.fetch({ time: 30000 });
+        } catch (fetchError) {
+          console.error("Error fetching guild members:", fetchError);
+          return message.reply("❌ Failed to fetch guild members. Please try again later.");
       }
 
-      leaderboard.push({ userId, value });
-    }
+      const memberIdSet = new Set(guildMembers.keys());
+      const leaderboard = [];
 
-    leaderboard.sort((a, b) => b.value - a.value);
+      // Only build leaderboard from members present in current guild
+      // This avoids scanning all stored users globally
+      for (const memberId of memberIdSet) {
+        const data = userData[memberId];
+        
+        // Skip users with no data (most efficient check first)
+        if (!data) continue;
 
-    // Pagination settings
-    const usersPerPage = 10;
-    const totalPages = Math.ceil(leaderboard.length / usersPerPage);
-    let currentPage = 1;
+        let value = 0;
 
-    const titleMap = {
-      money: "💰 Top Richest Players",
-      blackjack: "🃏 Blackjack Wins",
-      slots: "🎰 Slots Wins",
-      roulette: "🎡 Roulette Wins",
-      russian: "🔫 Russian Roulette Wins",
-    };
+        if (category === "money") {
+          // Calculate total wealth (cash + bank)
+          const cash = typeof data.cash === 'number' ? data.cash : 0;
+          const bank = typeof data.bank === 'number' ? data.bank : 0;
+          const oldBalance = typeof data.balance === 'number' ? data.balance : 0; // For backwards compatibility
+          value = cash + bank + oldBalance;
+        } else if (data.wins && typeof data.wins === 'object') {
+          value = parseInt(data.wins[category]) || 0;
+        }
 
-    async function generateLeaderboardEmbed(page) {
-      const startIndex = (page - 1) * usersPerPage;
-      const endIndex = startIndex + usersPerPage;
-      const pageUsers = leaderboard.slice(startIndex, endIndex);
-
-      let description = "";
-      for (let i = 0; i < pageUsers.length; i++) {
-        const user = await client.users
-          .fetch(pageUsers[i].userId)
-          .catch(() => null);
-        if (!user) continue;
-
-        const globalRank = startIndex + i + 1;
-        const rankEmoji =
-          globalRank === 1
-            ? "👑"
-            : globalRank === 2
-              ? "🥈"
-              : globalRank === 3
-                ? "🥉"
-                : `${globalRank}.`;
-        const label =
-          category === "money"
-            ? `$${pageUsers[i].value}`
-            : `${pageUsers[i].value} wins`;
-
-        description += `${rankEmoji} <@${user.id}> — **${label}**\n`;
+        // Only include users with actual values (exclude zeros and negatives)
+        if (value > 0) {
+          leaderboard.push({ userId: memberId, value });
+        }
       }
 
-      const embed = new EmbedBuilder()
-        .setTitle(`🏆 ${titleMap[category]}`)
-        .setColor("Gold")
-        .setDescription(description || "No players on this page.")
-        .setFooter({
-          text: `Page ${page}/${totalPages} • Total Players: ${leaderboard.length}`,
+      // Sort in descending order (highest values first)
+      leaderboard.sort((a, b) => b.value - a.value);
+
+      // Check if leaderboard is empty
+      if (leaderboard.length === 0) {
+        const noDataEmbed = new EmbedBuilder()
+          .setTitle("📊 Leaderboard")
+          .setColor("Gray")
+          .setDescription("❌ No data available for this leaderboard yet.");
+        return message.reply({ embeds: [noDataEmbed] });
+      }
+
+      // Pagination settings
+      const usersPerPage = 10;
+      const totalPages = Math.ceil(leaderboard.length / usersPerPage);
+      let currentPage = 1;
+
+      const titleMap = {
+        money: "💰 Top Richest Players",
+        blackjack: "🃏 Blackjack Wins",
+        slots: "🎰 Slots Wins",
+        roulette: "🎡 Roulette Wins",
+        russian: "🔫 Russian Roulette Wins",
+      };
+
+      // Synchronous function - no need for async since guildMembers are already fetched
+      function generateLeaderboardEmbed(page) {
+        const startIndex = (page - 1) * usersPerPage;
+        const endIndex = startIndex + usersPerPage;
+        const pageUsers = leaderboard.slice(startIndex, endIndex);
+
+        let description = "";
+        
+        // Build description efficiently with pre-cached members
+        for (let i = 0; i < pageUsers.length; i++) {
+          const memberId = pageUsers[i].userId;
+          const member = guildMembers.get(memberId);
+          
+          // Skip if member not found (shouldn't happen but handle gracefully)
+          if (!member) {
+            continue;
+          }
+
+          const globalRank = startIndex + i + 1;
+          const rankEmoji =
+            globalRank === 1
+              ? "👑"
+              : globalRank === 2
+                ? "🥈"
+                : globalRank === 3
+                  ? "🥉"
+                  : `${globalRank}.`;
+          const label =
+            category === "money"
+              ? `$${pageUsers[i].value.toLocaleString()}`
+              : `${pageUsers[i].value} win${pageUsers[i].value !== 1 ? 's' : ''}`;
+
+          description += `${rankEmoji} <@${memberId}> — **${label}**\n`;
+        }
+
+        const embed = new EmbedBuilder()
+          .setTitle(`🏆 ${titleMap[category]}`)
+          .setColor("Gold")
+          .setDescription(description || "No players on this page.")
+          .setFooter({
+            text: `Page ${page}/${totalPages} • Total Players: ${leaderboard.length}`,
+          });
+
+        return embed;
+      }
+
+      // Send initial leaderboard - no await needed for sync function
+      const initialEmbed = generateLeaderboardEmbed(currentPage);
+      let leaderboardMsg;
+      try {
+        leaderboardMsg = await message.channel.send({
+          embeds: [initialEmbed],
+        });
+      } catch (sendError) {
+        console.error("Error sending leaderboard message:", sendError);
+        return message.reply("❌ Failed to send leaderboard. Please try again.");
+      }
+
+      // Only add reactions if there are multiple pages
+      if (totalPages > 1) {
+        // Add all reactions in parallel for instant response
+        Promise.all([
+          leaderboardMsg.react("⬅️").catch(() => {}),
+          leaderboardMsg.react("➡️").catch(() => {}),
+          leaderboardMsg.react("🏠").catch(() => {}),
+          leaderboardMsg.react("🔚").catch(() => {}),
+        ]).catch(error => {
+          console.error("Error adding reactions:", error);
+          // Don't fail the command if reactions can't be added
         });
 
-      return embed;
+        const filter = (reaction, user) =>
+          ["⬅️", "➡️", "🏠", "🔚"].includes(reaction.emoji.name) && !user.bot;
+
+        const collector = leaderboardMsg.createReactionCollector({
+          filter,
+          time: 300000,
+        }); // 5 minutes
+
+        collector.on("collect", async (reaction, user) => {
+          // Remove user's reaction asynchronously without blocking
+          reaction.users.remove(user.id).catch(() => {});
+
+          let newPage = currentPage;
+
+          switch (reaction.emoji.name) {
+            case "⬅️":
+              newPage = currentPage > 1 ? currentPage - 1 : totalPages;
+              break;
+            case "➡️":
+              newPage = currentPage < totalPages ? currentPage + 1 : 1;
+              break;
+            case "🏠":
+              newPage = 1;
+              break;
+            case "🔚":
+              newPage = totalPages;
+              break;
+          }
+
+          if (newPage !== currentPage) {
+            currentPage = newPage;
+            const newEmbed = generateLeaderboardEmbed(currentPage);
+            leaderboardMsg.edit({ embeds: [newEmbed] }).catch(error => {
+              console.error("Error editing leaderboard:", error);
+            });
+          }
+        });
+
+        collector.on("end", () => {
+          leaderboardMsg.reactions.removeAll().catch(() => {});
+        });
+      }
+
+      return;
+    } catch (error) {
+      console.error("Leaderboard command error:", error);
+      return message.reply("❌ An error occurred while fetching the leaderboard.");
     }
-
-    // Send initial leaderboard
-    const initialEmbed = await generateLeaderboardEmbed(currentPage);
-    const leaderboardMsg = await message.channel.send({
-      embeds: [initialEmbed],
-    });
-
-    // Only add reactions if there are multiple pages
-    if (totalPages > 1) {
-      await leaderboardMsg.react("⬅️");
-      await leaderboardMsg.react("➡️");
-      await leaderboardMsg.react("🏠"); // Home (first page)
-      await leaderboardMsg.react("🔚"); // End (last page)
-
-      const filter = (reaction, user) =>
-        ["⬅️", "➡️", "🏠", "🔚"].includes(reaction.emoji.name) && !user.bot;
-
-      const collector = leaderboardMsg.createReactionCollector({
-        filter,
-        time: 300000,
-      }); // 5 minutes
-
-      collector.on("collect", async (reaction, user) => {
-        // Remove user's reaction
-        await reaction.users.remove(user.id).catch(() => {});
-
-        let newPage = currentPage;
-
-        switch (reaction.emoji.name) {
-          case "⬅️":
-            newPage = currentPage > 1 ? currentPage - 1 : totalPages;
-            break;
-          case "➡️":
-            newPage = currentPage < totalPages ? currentPage + 1 : 1;
-            break;
-          case "🏠":
-            newPage = 1;
-            break;
-          case "🔚":
-            newPage = totalPages;
-            break;
-        }
-
-        if (newPage !== currentPage) {
-          currentPage = newPage;
-          const newEmbed = await generateLeaderboardEmbed(currentPage);
-          await leaderboardMsg.edit({ embeds: [newEmbed] });
-        }
-      });
-
-      collector.on("end", async () => {
-        await leaderboardMsg.reactions.removeAll().catch(() => {});
-      });
-    }
-
-    return;
   }
 
   // 🎴 Start a new Blackjack game (both !blackjack and !bj)

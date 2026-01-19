@@ -108,23 +108,6 @@ module.exports = {
       .map(role => role);
   },
 
-  // Check chicken fight permissions
-  canUseChickenFight(chickenFightEnabled, guildId, userId, member = null) {
-    // Check if chicken fighting is enabled in the server
-    if (!chickenFightEnabled[guildId]) {
-      return {
-        allowed: false,
-        reason: "Chicken fighting is not enabled in this server! Ask an admin to enable it with `!enablechickenfight`."
-      };
-    }
-    
-    // Basic permission check passed
-    return {
-      allowed: true,
-      reason: null
-    };
-  },
-
   // Check shop item purchase permissions
   canPurchaseItem(item, userBalance, userRoles, guild) {
     // Check price

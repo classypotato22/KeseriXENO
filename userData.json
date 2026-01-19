@@ -1,22 +1,66 @@
 {
-  "1391332039952830548": {
-    "cash": 200,
+  "1112689372484091955": {
+    "cash": 1800,
     "bank": 0,
     "wins": {
-      "blackjack": 2,
+      "blackjack": 0,
+      "slots": 0,
+      "roulette": 0,
+      "russian": 0
+    },
+    "lastWork": 1768723864402,
+    "lastCrime": 1768723867778,
+    "lastRob": 1768724048303
+  },
+  "1438056195322806322": {
+    "cash": 6275,
+    "bank": 0,
+    "wins": {
+      "blackjack": 0,
+      "slots": 0,
+      "roulette": 0,
+      "russian": 0,
+      "slotmachine": 1,
+      "doubleornothing": 2
+    },
+    "lastWork": 1768727499394,
+    "lastCrime": 1768727501995,
+    "lastRob": 1768753241536
+  },
+  "1449357653104132120": {
+    "cash": 1077,
+    "bank": 0,
+    "wins": {
+      "blackjack": 0,
+      "slots": 0,
+      "roulette": 0,
+      "russian": 0
+    },
+    "lastWork": 1768569647201,
+    "lastCrime": 1768569673897,
+    "lastRob": 1768569682971
+  },
+  "1391332039952830548": {
+    "cash": 700,
+    "bank": 0,
+    "wins": {
+      "blackjack": 0,
       "slots": 0,
       "roulette": 0,
       "russian": 0
     }
   },
-  "940130124651696139": {
-    "cash": 1100,
+  "1399282769346953319": {
+    "cash": 10983,
     "bank": 0,
     "wins": {
-      "blackjack": 12,
+      "blackjack": 0,
       "slots": 0,
       "roulette": 0,
       "russian": 0
-    }
+    },
+    "lastWork": 1768672737971,
+    "lastCrime": 1768672750969,
+    "lastRob": 1768672775873
   }
 }

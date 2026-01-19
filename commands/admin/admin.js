@@ -5,10 +5,11 @@ module.exports = {
   description: 'Admin commands for bot management',
   category: 'admin',
   
-  async execute(message, args, client, { shopSystem, chickenFightEnabled, itemCreationSessions, userChickens, saveChickenData }) {
+  async execute(message, args, client, { shopSystem, itemCreationSessions, userData, saveData, updateLeaderboardForUser }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
-    const isAdmin = message.author.id === "1391332039952830548";
+    // Check if user is server owner or has admin permissions
+    const isAdmin = message.guild.ownerId === userId || message.member.permissions.has('Administrator');
 
     // Helper function to extract role ID from Discord mention format
     function extractRoleId(input) {
@@ -157,11 +158,6 @@ module.exports = {
       const name = args[1];
       if (!shopSystem.shop[name]) return message.reply("❌ Item not found.");
       
-      // Prevent deletion of chicken item
-      if (name.toLowerCase() === "chicken") {
-        return message.reply("❌ The **Chicken** item cannot be deleted! It's part of the chicken fighting system.\nUse `!disablechickenfight` to disable chicken fighting and hide the item from the shop.");
-      }
-      
       shopSystem.deleteItem(name);
       return message.reply(`🗑️ Deleted **${name}** from the shop.`);
     }
@@ -254,47 +250,60 @@ module.exports = {
       return message.reply({ embeds: [embed] });
     }
 
-    // Chicken Fight Enable Commands
-    if ((command === "!enablechickenfight" || (command === "!enable" && (args[1] === "cf" || args[1] === "chickenfight"))) && isAdmin) {
-      chickenFightEnabled[message.guild.id] = true;
-      
-      // Always ensure chicken item exists in shop when enabled
-      shopSystem.addItem(
-        "Chicken", 
-        "A fighting chicken! Max 3 per player. Each chicken can fight 6 times before dying. Stats are randomly generated on purchase.", 
-        100, // Default price - admin can change
-        "🐔", 
-        -1, // Unlimited stock by default - admin can change
-        false, // Not usable (special handling)
-        true, // Sellable/tradeable
-        null, // No role required
-        null, // No role given
-        null, // No role removed
-        0, // No balance requirement
-        false, // Not time limited
-        null, // No time duration
-        null // No usage message
-      );
-      
-      console.log("🐔 Chicken fighting enabled and item added to shop");
-      
-      return message.reply("🐔 ✅ Chicken fighting has been **ENABLED** in this server!\n\nPlayers can now:\n• Buy chickens from the shop with `!buy Chicken` or `!cf <amount>`\n• Fight other players' chickens with `!chickenfight @user <chicken1> vs <chicken2>`\n• Use `!chickenstats <chicken>` and `!chickens` to manage their chickens\n\n**Admin Controls:**\n• `!setprice Chicken <amount>` - Change chicken price\n• `!setstock Chicken <amount>` - Set stock limit (-1 for unlimited)\n• `!disablechickenfight` or `!disable cf` - Disable chicken fighting");
-    }
-
-    // Chicken Fight Disable Commands
-    if ((command === "!disablechickenfight" || (command === "!disable" && (args[1] === "cf" || args[1] === "chickenfight"))) && isAdmin) {
-      chickenFightEnabled[message.guild.id] = false;
-      
-      return message.reply("🐔 ❌ Chicken fighting has been **DISABLED** in this server!\n\nThe Chicken item is now hidden from the shop. Existing chickens will remain in player inventories but cannot be used to fight.\n\n**To re-enable:** Use `!enablechickenfight` or `!enable cf`");
-    }
-
     // Debug Shop Command
     if (command === "!debugshop" && isAdmin) {
       const shopItems = Object.keys(shopSystem.shop);
-      const hasChicken = shopSystem.shop["Chicken"] ? "✅ EXISTS" : "❌ MISSING";
-      const chickenEnabled = chickenFightEnabled[message.guild.id] ? "✅ ENABLED" : "❌ DISABLED";
       
-      return message.reply(`**🔍 Shop Debug Info:**\n\n**Total Items:** ${shopItems.length}\n**Items:** ${shopItems.join(', ') || 'None'}\n\n**Chicken Item:** ${hasChicken}\n**Chicken Fighting:** ${chickenEnabled}\n\n*Use this to troubleshoot chicken fighting issues.*`);
+      return message.reply(`**🔍 Shop Debug Info:**\n\n**Total Items:** ${shopItems.length}\n**Items:** ${shopItems.join(', ') || 'None'}\n\n*Use this to troubleshoot shop issues.*`);
+    }
+
+    // 💰 Add Money Command (Admin Only)
+    if (command === "!addmoney" || command === "!am") {
+      // Check if user is admin first
+      if (!isAdmin) {
+        return message.reply("🚫 You don't have permission to use this command. Only admins can add money.");
+      }
+
+      const targetUser = message.mentions.users.first();
+      const amount = parseInt(args[2]);
+      
+      if (!targetUser || isNaN(amount) || amount <= 0) {
+        return message.reply("❌ Usage: `!addmoney @user <amount>` or `!am @user <amount>`");
+      }
+      
+      // Initialize target user data if they don't exist
+      if (!userData[targetUser.id]) {
+        userData[targetUser.id] = { cash: 1000, bank: 0 };
+      }
+      
+      // Migrate old balance if needed
+      if (userData[targetUser.id].balance !== undefined) {
+        userData[targetUser.id].cash = userData[targetUser.id].balance;
+        userData[targetUser.id].bank = 0;
+        delete userData[targetUser.id].balance;
+      }
+      
+      // Add money to cash
+      userData[targetUser.id].cash += amount;
+      saveData();
+      
+      // Update leaderboard cache
+      await updateLeaderboardForUser(targetUser.id, client.guilds.cache);
+      
+      const addMoneyEmbed = new EmbedBuilder()
+        .setTitle("💰 Money Added")
+        .setDescription(
+          `**Admin:** <@${userId}>\n` +
+          `**Target:** <@${targetUser.id}>\n` +
+          `**Amount Added:** $${amount}\n\n` +
+          `**New Balance:**\n` +
+          `💵 **Cash:** $${userData[targetUser.id].cash}\n` +
+          `🏦 **Bank:** $${userData[targetUser.id].bank}\n` +
+          `💎 **Total:** $${userData[targetUser.id].cash + userData[targetUser.id].bank}`
+        )
+        .setColor("Green");
+      
+      return message.reply({ embeds: [addMoneyEmbed] });
     }
 
     // If command doesn't match any admin command, return false to continue processing

@@ -5,14 +5,16 @@ require("dotenv").config();
 
 // Import existing game modules
 const blackjack = require("./games/blackjack");
-const slots = require("./games/slots");
+const slotmachine = require("./games/slotmachine");
 const roulette = require("./games/roulette");
 const russian = require("./games/russianroulette");
+const doubleornothing = require("./games/doubleornothing");
 const shopSystem = require("./games/shop");
 
 // Import utilities
 const helpers = require("./utils/helpers/helpers");
 const permissions = require("./utils/permissions/permissions");
+const leaderboardCache = require("./utils/leaderboardCache");
 
 // Card emoji mapping for games
 const cardEmojiMap = {
@@ -22,24 +24,24 @@ const cardEmojiMap = {
   // Custom card emojis with actual IDs
   // Test if custom emojis work, fallback to Unicode/text if not
   // Spades
-  "SA": "<:SA:1392193633310085291>", "S2": "<:S2:1392193617828778025>", "S3": "<:S3:1392193603304161461>", "S4": "<:S4:1392193590654013501>", "S5": "<:S5:1392193575831208138>", 
-  "S6": "<:S6:1392193564100001893>", "S7": "<:S7:1392193550996869291>", "S8": "<:S8:1392193536056885418>", "S9": "<:S9:1392193522144383168>", "S10": "<:S10:1392193503324278834>", 
-  "SJ": "🂫", "SQ": "<:SQ:1392193644580307055>", "SK": "<:SK:1392193656139550770>",
+  "SA": "<:SA:1460661916711129200>", "S2": "<:S2:1460661897832693959>", "S3": "<:S3:1460661900261199902>", "S4": "<:S4:1460661902144180358>", "S5": "<:S5:1460661904463888475>", 
+  "S6": "<:S6:1460661906405720227>", "S7": "<:S7:1460661908263796932>", "S8": "<:S8:1460661910130131097>", "S9": "<:S9:1460661912843980912>", "S10": "<:S10:1460661914639138979>", 
+  "SJ": "🂫", "SQ": "<:SQ:1460661920897040538>", "SK": "<:SK:1460661918611144941>",
   
   // Hearts  
-  "HA": "<:HA:1392193438673535167>", "H2": "<:H2:1392193419996041368>", "H3": "<:H3:1392193407782490142>", "H4": "<:H4:1392193388841013393>", "H5": "<:H5:1392193366187442286>",
-  "H6": "<:H6:1392193354795581654>", "H7": "<:H7:1392193339683766424>", "H8": "<:H8:1392193290169876682>", "H9": "<:H9:1392193267298467851>", "H10": "<:H10:1392193251766964275>",
-  "HJ": "🂻", "HQ": "<:HQ:1392193466787823797>", "HK": "<:HK:1392193487172272348>",
+  "HA": "<:HA:1460661890408775838>", "H2": "<:H2:1460661869168820384>", "H3": "<:H3:1460661870980497552>", "H4": "<:H4:1460661872989700412>", "H5": "<:H5:1460661875611271282>",
+  "H6": "<:H6:1460661878425391137>", "H7": "<:H7:1460661880518348841>", "H8": "<:H8:1460661882909233236>", "H9": "<:H9:1460661885249519919>", "H10": "<:H10:1460661888043192340>",
+  "HJ": "🂻", "HQ": "<:HQ:1460661895617839254>", "HK": "<:HK:1460661893088678162>",
   
   // Diamonds
-  "DA": "<:DA:1392193177414402119>", "D2": "<:D2:1392193161778167888>", "D3": "<:D3:1392193152273612971>", "D4": "<:D4:1392193142035582976>", "D5": "<:D5:1392193130971005079>",
-  "D6": "<:D6:1392193119323164873>", "D7": "<:D7:1392193108137218128>", "D8": "<:D8:1392193098767007908>", "D9": "<:D9:1392193087933124609>", "D10": "<:D10:1392193072854732800>",
-  "DJ": "🃋", "DQ": "<:DQ:1392193206065692692>", "DK": "<:DK:1392193225233797262>",
+  "DA": "<:DA:1460661862923505826>", "D2": "<:D2:1460661843306483796>", "D3": "<:D3:1460661845731049721>", "D4": "<:D4:1460661847932928154>", "D5": "<:D5:1460661850244124876>",
+  "D6": "<:D6:1460661852366442580>", "D7": "<:D7:1460661855197331497>", "D8": "<:D8:1460661857215053998>", "D9": "<:D9:1460661859026735391>", "D10": "<:D10:1460661860885070018>",
+  "DJ": "🃋", "DQ": "<:DQ:1460661867310612554>", "DK": "<:DK:1460661864764674141>",
   
   // Clubs
-  "CA": "<:CA:1392192954223034408>", "C2": "<:C2:1392192830520426516>", "C3": "<:C3:1392192840255279205>", "C4": "<:C4:1392192849386143885>", "C5": "<:C5:1392192860471951511>",
-  "C6": "<:C6:1392192899977973918>", "C7": "<:C7:1392192913810788402>", "C8": "<:C8:1392192924527235112>", "C9": "<:C9:1392192933624676373>", "C10": "<:C10:1392192943116521492>",
-  "CJ": "🃛", "CQ": "<:CQ:1392192977358819328>", "CK": "<:CK:1392192967908786307>",
+  "CA": "<:CA:1460661837816270971>", "C2": "<:C2:1460661820200325173>", "C3": "<:C3:1460661822175576075>", "C4": "<:C4:1460661824142839863>", "C5": "<:C5:1460661826319548670>",
+  "C6": "<:C6:1460661828219572225>", "C7": "<:C7:1460661830258266325>", "C8": "<:C8:1460661832158019655>", "C9": "<:C9:1460661834129473546>", "C10": "<:C10:1460661835945480213>",
+  "CJ": "🃛", "CQ": "<:CQ:1460661841775693854>", "CK": "<:CK:1460661839783530652>",
   
   // Fallback to Unicode cards if custom emojis fail
   "A♠": "🂡", "2♠": "🂢", "3♠": "🂣", "4♠": "🂤", "5♠": "🂥", "6♠": "🂦", "7♠": "🂧", "8♠": "🂨", "9♠": "🂩", "10♠": "🂪", "J♠": "🂫", "Q♠": "🂭", "K♠": "🂮",
@@ -48,18 +50,13 @@ const cardEmojiMap = {
   "A♣": "🃑", "2♣": "🃒", "3♣": "🃓", "4♣": "🃔", "5♣": "🃕", "6♣": "🃖", "7♣": "🃗", "8♣": "🃘", "9♣": "🃙", "10♣": "🃚", "J♣": "🃛", "Q♣": "🃝", "K♣": "🃞",
   
   // Game controls
-  "BLANK": "<:BLANK:1392192816490217482>", // Custom card back
-  "hit": "🂡",
-  "stand": "🂠"
+  "BLANK": "<:BLANK:1460661818102911169>", // Custom card back
+  "hit": "<:HEADS:1460658618918764655>",
+  "stand": "<:STAND:1460658632659304529>"
 };
 
 // Store ongoing item creation sessions
 const itemCreationSessions = new Map();
-
-// Chicken Fight System
-const chickenDataPath = path.join(__dirname, 'data', 'chickens.json');
-let userChickens = {};
-let chickenFightEnabled = {}; // Track enabled servers
 
 // Initialize Discord client
 const client = new Client({
@@ -95,30 +92,7 @@ function loadCommands() {
   }
 }
 
-// Load chicken data
-function loadChickenData() {
-  try {
-    if (fs.existsSync(chickenDataPath)) {
-      const data = fs.readFileSync(chickenDataPath, 'utf8');
-      userChickens = JSON.parse(data);
-    }
-  } catch (error) {
-    console.error('Error loading chicken data:', error);
-    userChickens = {};
-  }
-}
 
-function saveChickenData() {
-  try {
-    const dataDir = path.dirname(chickenDataPath);
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    fs.writeFileSync(chickenDataPath, JSON.stringify(userChickens, null, 2));
-  } catch (error) {
-    console.error('Error saving chicken data:', error);
-  }
-}
 
 // Load user data for economy
 const dataPath = path.join(__dirname, 'userData.json');
@@ -144,91 +118,84 @@ function saveData() {
   }
 }
 
-// Helper functions for chicken system
-function generateRandomStats() {
-  return {
-    hp: Math.floor(Math.random() * 6) + 5,     // 5-10 HP
-    attack: Math.floor(Math.random() * 6) + 3,  // 3-8 Attack  
-    speed: Math.floor(Math.random() * 6) + 2,   // 2-7 Speed
-    luck: Math.floor(Math.random() * 10) + 1    // 1-10 Luck (affects crits & dodges)
-  };
+/**
+ * Update leaderboard cache when a user's balance changes
+ * @param {string} userId - User ID
+ * @param {Object} guilds - Discord client guilds collection
+ */
+async function updateLeaderboardForUser(userId, guilds) {
+  if (!userId || !guilds) return;
+  
+  const userDataEntry = userData[userId];
+  if (!userDataEntry) return;
+  
+  // Calculate total money
+  const cash = userDataEntry.cash || 0;
+  const bank = userDataEntry.bank || 0;
+  const oldBalance = userDataEntry.balance || 0; // Backwards compatibility
+  const totalMoney = cash + bank + oldBalance;
+  
+  // Update leaderboard for each guild the user is in
+  for (const [guildId, guild] of guilds) {
+    try {
+      // Check if user is member of this guild
+      const member = await guild.members.fetch(userId).catch(() => null);
+      
+      if (member) {
+        // Update money leaderboard
+        leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
+      }
+    } catch (err) {
+      // Silently skip if user not in guild
+    }
+  }
 }
 
-function addChicken(userId) {
-  if (!userChickens[userId]) {
-    userChickens[userId] = [];
+/**
+ * Update game wins leaderboard when a user wins a game
+ * @param {string} userId - User ID
+ * @param {string} gameType - Game type: 'blackjack', 'slots', 'roulette', 'russian'
+ * @param {Object} guilds - Discord client guilds collection
+ */
+async function updateGameLeaderboardForUser(userId, gameType, guilds) {
+  if (!userId || !gameType || !guilds) return;
+  
+  const userDataEntry = userData[userId];
+  if (!userDataEntry || !userDataEntry.wins) return;
+  
+  const wins = userDataEntry.wins[gameType] || 0;
+  
+  // Update leaderboard for each guild the user is in
+  for (const [guildId, guild] of guilds) {
+    try {
+      // Check if user is member of this guild
+      const member = await guild.members.fetch(userId).catch(() => null);
+      
+      if (member) {
+        // Update game leaderboard
+        leaderboardCache.updateGameLeaderboard(guildId, userId, gameType, wins);
+      }
+    } catch (err) {
+      // Silently skip if user not in guild
+    }
   }
-  
-  // Check if user already has 3 chickens
-  if (userChickens[userId].length >= 3) {
-    return { success: false, message: "❌ You can only have 3 chickens at once!" };
-  }
-  
-  // Generate chicken number
-  const chickenNumber = userChickens[userId].length + 1;
-  const chickenName = `Chicken ${chickenNumber}`;
-  
-  // Create new chicken
-  const newChicken = {
-    name: chickenName,
-    originalName: chickenName,
-    stats: generateRandomStats(),
-    fightsRemaining: 6,
-    createdAt: Date.now()
-  };
-  
-  userChickens[userId].push(newChicken);
-  saveChickenData();
-  
-  return { 
-    success: true, 
-    message: `🐔 You got a new chicken: **${chickenName}**!\n` +
-             `HP: ${newChicken.stats.hp} | Attack: ${newChicken.stats.attack} | Speed: ${newChicken.stats.speed}\n` +
-             `Use \`!chickenstats ${chickenName}\` to see detailed stats!`,
-    chicken: newChicken
-  };
 }
 
-// Initialize chicken system and add default chicken item
-function initializeChickenSystem() {
-  console.log("🐔 Initializing chicken fight system...");
-  
-  // Always ensure chicken item exists with proper defaults
-  shopSystem.addItem(
-    "Chicken", 
-    "A fighting chicken! Max 3 per player. Each chicken can fight 6 times before dying. Stats are randomly generated on purchase.", 
-    100, // Default price of $100
-    "🐔", 
-    -1, // Unlimited stock by default
-    false, // Not usable (special handling)
-    true, // Sellable/tradeable
-    null, // No role required
-    null, // No role given
-    null, // No role removed
-    0, // No balance requirement
-    false, // Not time limited
-    null, // No time duration
-    null // No usage message
-  );
-  
-  console.log("🐔 Chicken item added to shop (Price: $100, Stock: Unlimited)");
-  console.log("🐔 Chicken fighting is disabled by default per server");
-  console.log("🐔 Admins can use !enable cf to enable fighting");
-}
+
 
 // Bot ready event
-client.once('ready', () => {
+client.once('ready', async () => {
   console.log(`🤖 Bot logged in as ${client.user.tag}!`);
   
   // Load data
   loadData();
-  loadChickenData();
   
   // Load commands
   loadCommands();
   
-  // Initialize systems
-  initializeChickenSystem();
+  // Load and rebuild leaderboard cache
+  leaderboardCache.loadCache();
+  await leaderboardCache.rebuildCache(userData, client);
   
   console.log('🚀 Bot is ready!');
 });
@@ -410,7 +377,12 @@ client.on('messageCreate', async (message) => {
   const userId = message.author.id;
   
   // Initialize user data
-  helpers.initializeUserData(userData, userId);
+  const wasInitialized = helpers.initializeUserData(userData, userId);
+  if (wasInitialized) {
+    saveData();
+    // Update leaderboard cache for new user
+    await updateLeaderboardForUser(userId, client.guilds.cache);
+  }
 
   // Handle interactive item creation sessions FIRST
   const activeSession = Array.from(itemCreationSessions.values()).find(
@@ -431,8 +403,9 @@ client.on('messageCreate', async (message) => {
   🎰 **Casino Games**
   - \`!bj\`, \`!blackjack\` – Play blackjack
   - \`!slots\`, \`!sm\` – Play slots
-  - \`!roulette\`, \`!r\` – Play roulette
+  - \`!roulette\` – Play roulette
   - \`!rr\`, \`!russian\` – Russian roulette
+  - \`!chickenfight <bet>\`, \`!cf <bet>\` – Chicken Fight (risk vs greed game)
 
   🛍️ **Shop & Economy**
   - \`!shop\` – View available items
@@ -441,14 +414,7 @@ client.on('messageCreate', async (message) => {
   - \`!use <item>\` – Use an item from inventory
   - \`!sell @user <item>\` – Sell an item to another user (interactive trading)
 
-  🐔 **Chicken Fighting** *(if enabled by admin)*
-  - \`!chickenfight @user <your chicken> vs <their chicken>\` – Challenge another player's chicken
-  - \`!buy Chicken\` or \`!cf <amount>\` – Buy 1-3 chickens from shop
-  - \`!chickens\` – List your chickens
-  - \`!chickenstats <chicken>\` – View chicken stats
-  - \`!renamechicken <old name> to <new name>\` – Rename a chicken
-
-  💰 **Economy**
+   **Economy**
   - \`!balance\` or \`!bal\` – Check your cash and bank balance
   - \`!dep <amount>\` – Deposit cash to bank
   - \`!give @user <amount>\`, \`!send\`, \`!transfer\` – Give cash to another user (use 'all' for everything)
@@ -463,8 +429,6 @@ client.on('messageCreate', async (message) => {
 
   👑 **Admin Only**
   - \`!trust @user <add|remove>\` – Grant or revoke admin permissions
-  - \`!enablechickenfight\` or \`!enable cf\` – Enable chicken fighting in this server
-  - \`!disablechickenfight\` or \`!disable cf\` – Disable chicken fighting in this server
 
   🆘 **Help**
   - \`!help\` – Show this menu
@@ -477,19 +441,18 @@ client.on('messageCreate', async (message) => {
   // Create shared context for all commands
   const commandContext = {
     shopSystem,
-    chickenFightEnabled,
     userData,
     saveData,
-    userChickens,
-    saveChickenData,
     itemCreationSessions,
-    addChicken,
     handleRoleChanges: helpers.handleRoleChanges,
     findMatchingItems: helpers.findMatchingItems,
     createItemSuggestionEmbed: helpers.createItemSuggestionEmbed,
     extractRoleId: helpers.extractRoleId,
     helpers,
-    permissions
+    permissions,
+    updateLeaderboardForUser,
+    updateGameLeaderboardForUser,
+    leaderboardCache
   };
 
   // Try to execute command through modules
@@ -503,10 +466,10 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // Execute chicken commands
-  if (!commandExecuted && client.commands.has('chicken')) {
-    const chickenResult = await client.commands.get('chicken').execute(message, args, client, commandContext);
-    if (chickenResult !== false) {
+  // Execute chickenfight commands
+  if (!commandExecuted && client.commands.has('chickenfight')) {
+    const cfResult = await client.commands.get('chickenfight').execute(message, args, client, commandContext);
+    if (cfResult !== false) {
       commandExecuted = true;
     }
   }
@@ -532,9 +495,10 @@ client.on('messageCreate', async (message) => {
     const gamesContext = { 
       ...commandContext, 
       blackjack, 
-      slots, 
+      slotmachine, 
       roulette, 
       russian, 
+      doubleornothing,
       cardEmojiMap 
     };
     const gamesResult = await client.commands.get('games').execute(message, args, client, gamesContext);
@@ -543,10 +507,66 @@ client.on('messageCreate', async (message) => {
     }
   }
 
+  // Execute utility commands (ping, etc.)
+  if (!commandExecuted && client.commands.has('ping')) {
+    const pingResult = await client.commands.get('ping').execute(message, args, client, commandContext);
+    if (pingResult !== false) {
+      commandExecuted = true;
+    }
+  }
+
   // Handle any remaining unprocessed commands
   if (!commandExecuted) {
     // Any additional command handling can go here
   }
+});
+
+// Handle guild member removal (user leaves server)
+client.on('guildMemberRemove', (member) => {
+  const guildId = member.guild.id;
+  const userId = member.user.id;
+  
+  // Remove user from this guild's leaderboards
+  leaderboardCache.removeUserFromGuild(guildId, userId);
+  
+  console.log(`👋 User ${member.user.tag} left ${member.guild.name}, removed from leaderboards`);
+});
+
+// Global error handlers to prevent crashes
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('❌ Unhandled promise rejection:', reason);
+  
+  // Check if it's a socket error (network issue)
+  if (reason?.code === 'UND_ERR_SOCKET') {
+    console.warn('⚠️ Network socket error detected. The bot will continue running...');
+    // Don't exit - let Discord.js handle reconnection
+    return;
+  }
+  
+  // Log but don't crash for other rejections
+  console.error('Promise:', promise);
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('❌ Uncaught exception:', error);
+  // Don't exit immediately - try to keep bot running
+  console.error('Bot will continue running despite the exception');
+});
+
+// Discord client error handler
+client.on('error', (error) => {
+  console.error('❌ Discord client error:', error);
+});
+
+// Ready event with reconnection info
+client.on('ready', () => {
+  console.log(`✅ Bot is online as ${client.user.tag}`);
+  client.user.setActivity('discord.js', { type: 'PLAYING' });
+});
+
+// Warn event for API warnings
+client.on('warn', (info) => {
+  console.warn('⚠️ Discord warning:', info);
 });
 
 // Login bot
