@@ -1,8 +1,10 @@
+const gameManager = require('../../utils/gameManager');
+
 module.exports = {
   name: 'chickenfight',
   description: 'Chicken Fight - Risk vs Greed Game',
   category: 'games',
-  
+
   async execute(message, args, client, { userData, saveData, updateLeaderboardForUser }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
@@ -21,9 +23,15 @@ module.exports = {
       global.activeChickenGames = new Map();
     }
 
-    // Check if user already has an active game
+    // Check if user already has an active chicken game
     if (global.activeChickenGames.has(userId)) {
       return message.reply("❌ You already have an active Chicken Fight game! Wait for it to finish.");
+    }
+
+    // Check for active game across all game types (cross-game lock)
+    if (!gameManager.canStartGame(userId)) {
+      const blockedMsg = gameManager.getBlockedMessage(userId);
+      return message.reply(blockedMsg || "❌ You already have an active game!");
     }
 
     // Get bet amount
@@ -116,7 +124,7 @@ module.exports = {
       gameMessage = await message.reply({ embeds: [initialEmbed] });
     } catch (err) {
       console.error('❌ Failed to send game message:', err.message);
-      return message.reply("❌ Failed to start game. Please try again.").catch(() => {});
+      return message.reply("❌ Failed to start game. Please try again.").catch(() => { });
     }
 
     gameState.messageId = gameMessage.id;
@@ -130,8 +138,8 @@ module.exports = {
       console.error('❌ Failed to add reactions:', err.message);
       try {
         await gameMessage.delete();
-      } catch (e) {}
-      return message.reply("❌ Failed to add reactions. Game cancelled.").catch(() => {});
+      } catch (e) { }
+      return message.reply("❌ Failed to add reactions. Game cancelled.").catch(() => { });
     }
 
     // Step 3: Only AFTER reactions are successfully added:
@@ -142,6 +150,15 @@ module.exports = {
     await updateLeaderboardForUser(userId, client.guilds.cache);
 
     global.activeChickenGames.set(userId, gameState);
+
+    // Register with global game manager for cross-game locking
+    gameManager.registerGame(userId, {
+      game: 'chickenfight',
+      channelId: message.channel.id,
+      messageId: gameMessage.id,
+      betAmount: bet,
+      cleanup: () => global.activeChickenGames.delete(userId)
+    });
 
     // ============================================
     // PHASE 3: REACTION SETUP
@@ -162,13 +179,13 @@ module.exports = {
 
         // Remove reactions from wrong users
         if (user.id !== userId) {
-          reaction.users.remove(user.id).catch(() => {});
+          reaction.users.remove(user.id).catch(() => { });
           return false;
         }
 
         // Remove invalid emojis
         if (reaction.emoji.name !== '🐔' && reaction.emoji.name !== '💰') {
-          reaction.users.remove(user.id).catch(() => {});
+          reaction.users.remove(user.id).catch(() => { });
           return false;
         }
 
@@ -183,7 +200,7 @@ module.exports = {
     collector.on('collect', async (reaction, user) => {
       try {
         // Remove user's reaction immediately to prevent re-triggering
-        await reaction.users.remove(user.id).catch(() => {});
+        await reaction.users.remove(user.id).catch(() => { });
 
         if (gameState.gameOver) {
           return;
@@ -199,8 +216,8 @@ module.exports = {
       } catch (error) {
         console.error('❌ Error in collector:', error.message);
         try {
-          await reaction.users.remove(user.id).catch(() => {});
-        } catch (e) {}
+          await reaction.users.remove(user.id).catch(() => { });
+        } catch (e) { }
       }
     });
 
@@ -214,6 +231,8 @@ module.exports = {
         console.error('❌ Error in collector end event:', error.message);
       } finally {
         global.activeChickenGames.delete(userId);
+        // Release global game lock
+        gameManager.endGame(userId, false);
       }
     });
 
@@ -284,8 +303,8 @@ async function handleContinue(gameState, userData, userId, bet, gameMessage, cli
       if (gameMessage && gameMessage.id) {
         await gameMessage.edit({
           embeds: [lossEmbed]
-        }).catch(() => {});
-        await gameMessage.reactions.removeAll().catch(() => {});
+        }).catch(() => { });
+        await gameMessage.reactions.removeAll().catch(() => { });
       }
     } catch (err) {
       console.error('Error updating loss message:', err.message);
@@ -339,7 +358,7 @@ async function handleContinue(gameState, userData, userId, bet, gameMessage, cli
       if (gameMessage && gameMessage.id) {
         await gameMessage.edit({
           embeds: [continueEmbed]
-        }).catch(() => {});
+        }).catch(() => { });
       }
     } catch (err) {
       console.error('Error updating continue message:', err.message);
@@ -407,8 +426,8 @@ async function handleCashOut(gameState, userData, userId, bet, gameMessage, clie
     if (gameMessage && gameMessage.id) {
       await gameMessage.edit({
         embeds: [winEmbed]
-      }).catch(() => {});
-      await gameMessage.reactions.removeAll().catch(() => {});
+      }).catch(() => { });
+      await gameMessage.reactions.removeAll().catch(() => { });
     }
   } catch (err) {
     // Silently ignore connection errors

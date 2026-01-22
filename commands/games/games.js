@@ -1,10 +1,16 @@
 const { EmbedBuilder } = require("discord.js");
+const gameManager = require("../../utils/gameManager");
+const dice = require("../../games/dice");
+const luckyspin = require("../../games/luckyspin");
+const mines = require("../../games/mines");
+const duel = require("../../games/duel");
+const poker = require("../../games/poker");
 
 module.exports = {
   name: 'games',
   description: 'Casino game commands',
   category: 'games',
-  
+
   async execute(message, args, client, { userData, saveData, blackjack, slotmachine, roulette, russian, doubleornothing, cardEmojiMap, updateLeaderboardForUser, updateGameLeaderboardForUser }) {
     // Guard against empty args
     if (!args || args.length === 0) {
@@ -19,7 +25,7 @@ module.exports = {
       if (card === "BLANK") {
         return cardEmojiMap["BLANK"] || "🂠";
       }
-      
+
       // Handle card format like "H5", "SQ", "DK", etc.
       if (typeof card === 'string' && card.length >= 2) {
         // First, try direct lookup with custom emojis
@@ -28,24 +34,24 @@ module.exports = {
           // This is a custom emoji, return it (Discord will handle if it doesn't work)
           return customEmoji;
         }
-        
+
         // If no custom emoji, create a nice text representation
         const suit = card[0];
         const value = card.slice(1);
         const suitSymbols = { 'H': '♥️', 'D': '♦️', 'C': '♣️', 'S': '♠️' };
-        
+
         // Try Unicode cards first
         const suitMap = { 'H': '♥', 'D': '♦', 'C': '♣', 'S': '♠' };
         const standardCard = value + suitMap[suit];
-        
+
         if (cardEmojiMap[standardCard]) {
           return cardEmojiMap[standardCard];
         }
-        
+
         // Final fallback: nice text representation
         return `${value}${suitSymbols[suit]}`;
       }
-      
+
       // Final fallback
       return card;
     }
@@ -64,11 +70,17 @@ module.exports = {
         return message.reply({ embeds: [errorEmbed] });
       }
 
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
       if (userData[userId].cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-`You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -80,13 +92,21 @@ module.exports = {
 
       const result = blackjack.start(userId, betAmount);
 
+      // Register game with global manager
+      gameManager.registerGame(userId, {
+        game: 'blackjack',
+        channelId: message.channel.id,
+        betAmount: betAmount,
+        cleanup: () => blackjack.forceEndGame(userId)
+      });
+
       const gameEmbed = new EmbedBuilder()
         .setTitle("🃏 Blackjack Game Started")
         .setDescription(
           `**Bet Amount:** $${betAmount}\n\n` +
-            `**Your Hand:**\n${result.player.map(cardToEmoji).join(" ")}\nTotal: ${blackjack.getHandTotal(result.player)}\n\n` +
-            `**Dealer:**\n${cardToEmoji(result.dealer[0])} ${cardToEmoji("BLANK")}\nTotal: ?\n\n` +
-            `\n <:HEADS:1460658618918764655> Hit | <:STAND:1460658632659304529> Stand`,
+          `**Your Hand:**\n${result.player.map(cardToEmoji).join(" ")}\nTotal: ${blackjack.getHandTotal(result.player)}\n\n` +
+          `**Dealer:**\n${cardToEmoji(result.dealer[0])} ${cardToEmoji("BLANK")}\nTotal: ?\n\n` +
+          `\n <:HEADS:1460658618918764655> Hit | <:STAND:1460658632659304529> Stand`,
         );
 
       const gameMsg = await message.reply({ embeds: [gameEmbed] });
@@ -104,9 +124,9 @@ module.exports = {
       const filter = (reaction, user) => {
         const isCorrectUser = user.id === userId;
         const isCorrectEmoji = (
-          reaction.emoji.id === "1460658618918764655" || 
+          reaction.emoji.id === "1460658618918764655" ||
           reaction.emoji.id === "1460658632659304529" ||
-          reaction.emoji.name === "➕" || 
+          reaction.emoji.name === "➕" ||
           reaction.emoji.name === "✋"
         );
         return isCorrectUser && isCorrectEmoji;
@@ -120,8 +140,8 @@ module.exports = {
       let gameEnded = false; // Flag to track if game ended normally
 
       collector.on("collect", async (reaction) => {
-        await reaction.users.remove(userId).catch(() => {});
-        
+        await reaction.users.remove(userId).catch(() => { });
+
         let gameResult;
         let shouldContinue = true;
 
@@ -138,7 +158,7 @@ module.exports = {
               .setColor("Red");
 
             await gameMsg.edit({ embeds: [bustEmbed] });
-            await gameMsg.reactions.removeAll().catch(() => {}); // Remove all reactions
+            await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
             gameEnded = true; // Mark game as ended
             collector.stop();
             saveData();
@@ -148,9 +168,9 @@ module.exports = {
               .setTitle("🃏 Blackjack - Card Drawn")
               .setDescription(
                 `**Bet Amount:** $${betAmount}\n\n` +
-                  `**Your Hand:**\n${hitResult.hand.map(cardToEmoji).join(" ")}\nTotal: ${blackjack.getHandTotal(hitResult.hand)}\n\n` +
-                  `**Dealer:**\n${cardToEmoji(hitResult.dealer[0])} ${cardToEmoji("BLANK")}\nTotal: ?\n\n` +
-                    `<:HEADS:1460658618918764655> Hit | <:STAND:1460658632659304529> Stand`,
+                `**Your Hand:**\n${hitResult.hand.map(cardToEmoji).join(" ")}\nTotal: ${blackjack.getHandTotal(hitResult.hand)}\n\n` +
+                `**Dealer:**\n${cardToEmoji(hitResult.dealer[0])} ${cardToEmoji("BLANK")}\nTotal: ?\n\n` +
+                `<:HEADS:1460658618918764655> Hit | <:STAND:1460658632659304529> Stand`,
               );
 
             await gameMsg.edit({ embeds: [hitEmbed] });
@@ -171,7 +191,7 @@ module.exports = {
             // Track wins
             if (!userData[userId].wins) userData[userId].wins = {};
             userData[userId].wins.blackjack = (userData[userId].wins.blackjack || 0) + 1;
-            
+
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
             await updateGameLeaderboardForUser(userId, 'blackjack', client.guilds.cache);
@@ -184,7 +204,7 @@ module.exports = {
               .setColor("Green");
 
             await gameMsg.edit({ embeds: [winEmbed] });
-            await gameMsg.reactions.removeAll().catch(() => {}); // Remove all reactions
+            await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
             saveData();
           } else if (gameResult.result === "lose") {
             const loseEmbed = new EmbedBuilder()
@@ -195,18 +215,18 @@ module.exports = {
               .setColor("Red");
 
             await gameMsg.edit({ embeds: [loseEmbed] });
-            await gameMsg.reactions.removeAll().catch(() => {}); // Remove all reactions
-            
+            await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
+
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
-            
+
             saveData();
           } else if (gameResult.result === "tie") {
             userData[userId].cash += betAmount;
-            
+
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
-            
+
             const tieEmbed = new EmbedBuilder()
               .setTitle("🤝 It's a Tie!")
               .setDescription(
@@ -215,23 +235,26 @@ module.exports = {
               .setColor("Yellow");
 
             await gameMsg.edit({ embeds: [tieEmbed] });
-            await gameMsg.reactions.removeAll().catch(() => {}); // Remove all reactions
+            await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
             saveData();
           }
-          
+
           gameEnded = true; // Mark game as ended
           collector.stop();
         }
       });
 
       collector.on("end", (collected) => {
+        // Always clean up game manager lock
+        gameManager.endGame(userId, false);
+
         // Only show timeout message if game didn't end normally
         if (!gameEnded && collected.size === 0) {
           userData[userId].cash += betAmount;
           saveData();
           gameMsg.edit({ content: "⌛ Blackjack game timed out! Bet refunded.", embeds: [] })
-            .then(() => gameMsg.reactions.removeAll().catch(() => {}))
-            .catch(() => {});
+            .then(() => gameMsg.reactions.removeAll().catch(() => { }))
+            .catch(() => { });
         }
       });
 
@@ -250,6 +273,12 @@ module.exports = {
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
       if (userData[userId].cash < betAmount) {
@@ -276,7 +305,7 @@ module.exports = {
           if (result.isWin) {
             if (!userData[userId].wins) userData[userId].wins = {};
             userData[userId].wins.slotmachine = (userData[userId].wins.slotmachine || 0) + 1;
-            
+
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
             await updateGameLeaderboardForUser(userId, 'slotmachine', client.guilds.cache);
@@ -355,7 +384,7 @@ module.exports = {
       // Deduct bet
       userData[userId].cash -= betAmount;
       saveData();
-      
+
       // Update leaderboard cache for bet deduction
       await updateLeaderboardForUser(userId, client.guilds.cache);
 
@@ -407,11 +436,11 @@ module.exports = {
                   userData[playerId].cash += playerData.totalWin;
                   if (!userData[playerId].wins) userData[playerId].wins = {};
                   userData[playerId].wins.roulette = (userData[playerId].wins.roulette || 0) + 1;
-                  
+
                   // Update leaderboard cache for winner
                   await updateLeaderboardForUser(playerId, client.guilds.cache);
                   await updateGameLeaderboardForUser(playerId, 'roulette', client.guilds.cache);
-                  
+
                   winnersText += `\n<@${playerId}> → +$${playerData.netProfit}`;
                 }
               }
@@ -443,10 +472,10 @@ module.exports = {
           // Timer expired, refund
           userData[userId].cash += betAmount;
           saveData();
-          
+
           // Update leaderboard cache for refund
           await updateLeaderboardForUser(userId, client.guilds.cache);
-          
+
           return;
         }
 
@@ -455,10 +484,10 @@ module.exports = {
         if (!betResult.success) {
           userData[userId].cash += betAmount;
           saveData();
-          
+
           // Update leaderboard cache for refund
           await updateLeaderboardForUser(userId, client.guilds.cache);
-          
+
           return;
         }
 
@@ -506,9 +535,16 @@ module.exports = {
         return message.reply({ embeds: [errorEmbed] });
       }
 
+      // Note: Russian Roulette is instant (no state), so no need to register with gameManager
+      // But still check if user has another game active
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
       userData[userId].cash -= betAmount;
       saveData();
-      
+
       // Update leaderboard cache for bet deduction
       await updateLeaderboardForUser(userId, client.guilds.cache);
 
@@ -527,7 +563,7 @@ module.exports = {
         // Track wins
         if (!userData[userId].wins) userData[userId].wins = {};
         userData[userId].wins.russian = (userData[userId].wins.russian || 0) + 1;
-        
+
         // Update leaderboard cache
         await updateLeaderboardForUser(userId, client.guilds.cache);
         await updateGameLeaderboardForUser(userId, 'russian', client.guilds.cache);
@@ -586,7 +622,7 @@ module.exports = {
         // This avoids scanning all stored users globally
         for (const memberId of memberIdSet) {
           const data = userData[memberId];
-          
+
           // Skip users with no data (most efficient check first)
           if (!data) continue;
 
@@ -640,12 +676,12 @@ module.exports = {
           const pageUsers = leaderboard.slice(startIndex, endIndex);
 
           let description = "";
-          
+
           // Build description efficiently with pre-cached members
           for (let i = 0; i < pageUsers.length; i++) {
             const memberId = pageUsers[i].userId;
             const member = guildMembers.get(memberId);
-            
+
             // Skip if member not found (shouldn't happen but handle gracefully)
             if (!member) {
               continue;
@@ -695,10 +731,10 @@ module.exports = {
         if (totalPages > 1) {
           // Add all reactions in parallel for instant response
           Promise.all([
-            leaderboardMsg.react("⬅️").catch(() => {}),
-            leaderboardMsg.react("➡️").catch(() => {}),
-            leaderboardMsg.react("🏠").catch(() => {}),
-            leaderboardMsg.react("🔚").catch(() => {}),
+            leaderboardMsg.react("⬅️").catch(() => { }),
+            leaderboardMsg.react("➡️").catch(() => { }),
+            leaderboardMsg.react("🏠").catch(() => { }),
+            leaderboardMsg.react("🔚").catch(() => { }),
           ]).catch(error => {
             console.error("Error adding reactions:", error);
             // Don't fail the command if reactions can't be added
@@ -714,7 +750,7 @@ module.exports = {
 
           collector.on("collect", async (reaction, user) => {
             // Remove user's reaction asynchronously without blocking
-            reaction.users.remove(user.id).catch(() => {});
+            reaction.users.remove(user.id).catch(() => { });
 
             let newPage = currentPage;
 
@@ -743,7 +779,7 @@ module.exports = {
           });
 
           collector.on("end", () => {
-            leaderboardMsg.reactions.removeAll().catch(() => {});
+            leaderboardMsg.reactions.removeAll().catch(() => { });
           });
         }
 
@@ -776,6 +812,12 @@ module.exports = {
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
       try {
@@ -815,6 +857,767 @@ module.exports = {
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
       }
+    }
+
+    // 🎲 Dice Game
+    if (command === "!dice" || command === "!roll") {
+      const betAmount = parseInt(args[1]);
+      const betType = args[2];
+
+      // Show help if no args
+      if (!args[1]) {
+        return message.reply(dice.getHelpText());
+      }
+
+      if (isNaN(betAmount) || betAmount <= 0) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("⚠️ Invalid Bet Amount")
+          .setDescription(
+            "You didn't specify a valid bet amount!\n\n" + dice.getHelpText()
+          )
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
+      if (userData[userId].cash < betAmount) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("💸 Insufficient Cash")
+          .setDescription(
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`
+          )
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      try {
+        const result = await dice.playDice({
+          userId,
+          betAmount,
+          betType,
+          message,
+          userData,
+          saveData
+        });
+
+        if (result.success && result.isWin) {
+          // Track wins
+          if (!userData[userId].wins) userData[userId].wins = {};
+          userData[userId].wins.dice = (userData[userId].wins.dice || 0) + 1;
+
+          // Update leaderboard cache
+          await updateLeaderboardForUser(userId, client.guilds.cache);
+        }
+
+        return true;
+      } catch (error) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("⚠️ Dice Error")
+          .setDescription(error.message || "An error occurred while playing dice.")
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+    }
+
+    // 🎡 Lucky Spin Game
+    if (command === "!spin" || command === "!luckyspin" || command === "!wheel") {
+      const betAmount = parseInt(args[1]);
+
+      // Show help if no args
+      if (!args[1]) {
+        return message.reply(luckyspin.getHelpText());
+      }
+
+      if (isNaN(betAmount) || betAmount <= 0) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("⚠️ Invalid Bet Amount")
+          .setDescription(
+            "You didn't specify a valid bet amount!\n\n" + luckyspin.getHelpText()
+          )
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
+      if (userData[userId].cash < betAmount) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("💸 Insufficient Cash")
+          .setDescription(
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`
+          )
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      try {
+        const result = await luckyspin.playLuckySpin({
+          userId,
+          betAmount,
+          message,
+          userData,
+          saveData
+        });
+
+        if (result.success && result.isWin) {
+          // Track wins
+          if (!userData[userId].wins) userData[userId].wins = {};
+          userData[userId].wins.luckyspin = (userData[userId].wins.luckyspin || 0) + 1;
+
+          // Update leaderboard cache
+          await updateLeaderboardForUser(userId, client.guilds.cache);
+        }
+
+        return true;
+      } catch (error) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("⚠️ Lucky Spin Error")
+          .setDescription(error.message || "An error occurred while spinning.")
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+    }
+
+    // 💣 Mines Game
+    if (command === "!mines" || command === "!mine") {
+      // Show help if no args
+      if (!args[1]) {
+        return message.reply(mines.getHelpText());
+      }
+
+      const betAmount = parseInt(args[1]);
+      const mineCount = parseInt(args[2]) || mines.DEFAULT_MINES;
+
+      if (isNaN(betAmount) || betAmount <= 0) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("⚠️ Invalid Bet Amount")
+          .setDescription(mines.getHelpText())
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Check for active game across all game types
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
+      // Check mines range
+      if (mineCount < mines.MIN_MINES || mineCount > mines.MAX_MINES) {
+        return message.reply(`❌ Mine count must be between ${mines.MIN_MINES} and ${mines.MAX_MINES}!`);
+      }
+
+      if (userData[userId].cash < betAmount) {
+        const errorEmbed = new EmbedBuilder()
+          .setTitle("💸 Insufficient Cash")
+          .setDescription(`You don't have enough cash.\n**Your Cash:** $${userData[userId].cash}`)
+          .setColor("Red");
+        return message.reply({ embeds: [errorEmbed] });
+      }
+
+      // Deduct bet
+      userData[userId].cash -= betAmount;
+      saveData();
+
+      // Create game
+      const game = mines.createGame(userId, betAmount, mineCount);
+
+      // Register with game manager
+      gameManager.registerGame(userId, {
+        game: 'mines',
+        channelId: message.channel.id,
+        betAmount: betAmount,
+        cleanup: () => mines.endGame(userId)
+      });
+
+      // Create game embed
+      const gameEmbed = new EmbedBuilder()
+        .setTitle('💣 Mines')
+        .setDescription(
+          `**Bet:** $${betAmount} | **Mines:** ${mineCount}\n` +
+          `**Multiplier:** 1.00x | **Potential:** $${betAmount}\n\n` +
+          mines.formatGrid(game) + '\n' +
+          'Type coordinates like `12` (row 1, col 2) to reveal\n' +
+          'Type `cashout` to collect winnings'
+        )
+        .setColor('#FFD700')
+        .setFooter({ text: 'Game expires in 2 minutes' });
+
+      const gameMsg = await message.reply({ embeds: [gameEmbed] });
+      game.message = gameMsg;
+
+      // Message collector for coordinates
+      const filter = m => m.author.id === userId;
+      const collector = message.channel.createMessageCollector({
+        filter,
+        time: mines.GAME_TIMEOUT_MS
+      });
+
+      game.collector = collector;
+
+      collector.on('collect', async (m) => {
+        const input = m.content.toLowerCase().trim();
+
+        // Handle cashout
+        if (input === 'cashout' || input === 'cash' || input === 'out') {
+          const result = mines.cashOut(userId);
+
+          if (result.success) {
+            userData[userId].cash += result.winAmount;
+            saveData();
+            await updateLeaderboardForUser(userId, client.guilds.cache);
+
+            const winEmbed = new EmbedBuilder()
+              .setTitle('💰 Cashed Out!')
+              .setDescription(
+                `**You won:** $${result.winAmount} (${result.multiplier.toFixed(2)}x)\n\n` +
+                mines.formatGrid(game, true)
+              )
+              .setColor('#00FF00')
+              .addFields({ name: 'New Balance', value: `$${userData[userId].cash}`, inline: true });
+
+            await gameMsg.edit({ embeds: [winEmbed] });
+            collector.stop('cashout');
+            return;
+          }
+        }
+
+        // Parse coordinate
+        const pos = mines.parseCoordinate(input);
+        if (pos === null) return; // Invalid input, ignore
+
+        const result = mines.revealTile(userId, pos);
+        if (!result.success) return;
+
+        if (result.hitMine) {
+          // Lost!
+          const loseEmbed = new EmbedBuilder()
+            .setTitle('💥 BOOM! You hit a mine!')
+            .setDescription(
+              `**Lost:** $${betAmount}\n\n` +
+              mines.formatGrid(game, true)
+            )
+            .setColor('#FF0000')
+            .addFields({ name: 'Balance', value: `$${userData[userId].cash}`, inline: true });
+
+          await gameMsg.edit({ embeds: [loseEmbed] });
+          collector.stop('mine');
+        } else if (result.maxWin) {
+          // All safe tiles revealed - max win!
+          const winAmount = Math.floor(betAmount * result.multiplier);
+          userData[userId].cash += winAmount;
+          saveData();
+
+          const winEmbed = new EmbedBuilder()
+            .setTitle('🏆 PERFECT CLEAR!')
+            .setDescription(
+              `**You found ALL safe tiles!**\n` +
+              `**Won:** $${winAmount} (${result.multiplier.toFixed(2)}x)\n\n` +
+              mines.formatGrid(game)
+            )
+            .setColor('#FFD700');
+
+          await gameMsg.edit({ embeds: [winEmbed] });
+          collector.stop('maxwin');
+        } else {
+          // Continue playing
+          const potential = Math.floor(betAmount * result.multiplier);
+          const updateEmbed = new EmbedBuilder()
+            .setTitle('💣 Mines')
+            .setDescription(
+              `**Bet:** $${betAmount} | **Mines:** ${mineCount}\n` +
+              `**Multiplier:** ${result.multiplier.toFixed(2)}x | **Potential:** $${potential}\n\n` +
+              mines.formatGrid(game) + '\n' +
+              'Type coordinates to reveal or `cashout` to collect'
+            )
+            .setColor('#00FF00');
+
+          await gameMsg.edit({ embeds: [updateEmbed] });
+        }
+      });
+
+      collector.on('end', (collected, reason) => {
+        gameManager.endGame(userId, false);
+        mines.endGame(userId);
+
+        if (reason === 'time') {
+          // Auto-cashout on timeout
+          const game = mines.getGame(userId);
+          if (game && game.revealed.size > 0) {
+            const winAmount = Math.floor(betAmount * game.multiplier);
+            userData[userId].cash += winAmount;
+            saveData();
+
+            gameMsg.edit({
+              content: `⏰ Time's up! Auto-cashed out $${winAmount}`,
+              embeds: []
+            }).catch(() => { });
+          } else {
+            userData[userId].cash += betAmount;
+            saveData();
+            gameMsg.edit({
+              content: '⏰ Time expired! Bet refunded.',
+              embeds: []
+            }).catch(() => { });
+          }
+        }
+      });
+
+      return true;
+    }
+
+    // ⚔️ Duel Game
+    if (command === "!duel") {
+      // Show help if no args
+      if (!args[1]) {
+        return message.reply(duel.getHelpText());
+      }
+
+      // Handle cancel
+      if (args[1].toLowerCase() === 'cancel') {
+        const result = duel.cancelChallenge(userId);
+        if (result.success) {
+          // Refund bet
+          userData[userId].cash += result.challenge.betAmount;
+          saveData();
+          return message.reply('❌ Duel cancelled! Your bet has been refunded.');
+        }
+        return message.reply('❌ No active challenge to cancel!');
+      }
+
+      // Parse target user
+      const targetMatch = args[1].match(/^<@!?(\d+)>$/);
+      if (!targetMatch) {
+        return message.reply('❌ Please mention a user to duel!\n\n' + duel.getHelpText());
+      }
+
+      const targetId = targetMatch[1];
+      const betAmount = parseInt(args[2]);
+
+      if (isNaN(betAmount) || betAmount <= 0) {
+        return message.reply('❌ Please specify a valid bet amount!\n\nUsage: `!duel @user <bet>`');
+      }
+
+      // Check for active games
+      if (!gameManager.canStartGame(userId)) {
+        const blockedMsg = gameManager.getBlockedMessage(userId);
+        return message.reply(blockedMsg || "❌ You already have an active game!");
+      }
+
+      // Check challenger balance
+      if (userData[userId].cash < betAmount) {
+        return message.reply(`❌ You don't have enough cash! You have $${userData[userId].cash}`);
+      }
+
+      // Check target exists and has balance
+      if (!userData[targetId]) {
+        userData[targetId] = { cash: 1000, bank: 0 };
+      }
+      if (userData[targetId].cash < betAmount) {
+        return message.reply(`❌ <@${targetId}> doesn't have enough cash for this duel!`);
+      }
+
+      // Create challenge
+      const result = duel.createChallenge(userId, targetId, betAmount, message);
+      if (!result.success) {
+        return message.reply(`❌ ${result.error}`);
+      }
+
+      // Deduct challenger's bet
+      userData[userId].cash -= betAmount;
+      saveData();
+
+      // Register with game manager
+      gameManager.registerGame(userId, {
+        game: 'duel',
+        channelId: message.channel.id,
+        betAmount: betAmount,
+        cleanup: () => duel.endChallenge(userId)
+      });
+
+      // Create challenge embed
+      const challengeEmbed = new EmbedBuilder()
+        .setTitle('⚔️ Duel Challenge!')
+        .setDescription(
+          `<@${userId}> challenges <@${targetId}> to a duel!\n\n` +
+          `**Wager:** $${betAmount} each\n` +
+          `**Total Pot:** $${betAmount * 2}\n\n` +
+          `<@${targetId}>, react with ✅ to accept or ❌ to decline!`
+        )
+        .setColor('#FF6600')
+        .setFooter({ text: 'Challenge expires in 60 seconds' });
+
+      const challengeMsg = await message.reply({ embeds: [challengeEmbed] });
+      result.challenge.message = challengeMsg;
+
+      await challengeMsg.react('✅');
+      await challengeMsg.react('❌');
+
+      // Reaction collector
+      const filter = (reaction, user) => {
+        return ['✅', '❌'].includes(reaction.emoji.name) && user.id === targetId;
+      };
+
+      const reactionCollector = challengeMsg.createReactionCollector({
+        filter,
+        time: duel.CHALLENGE_TIMEOUT_MS,
+        max: 1
+      });
+
+      reactionCollector.on('collect', async (reaction, user) => {
+        if (reaction.emoji.name === '✅') {
+          // Accept duel
+          const acceptResult = duel.acceptChallenge(targetId);
+          if (!acceptResult.success) {
+            return;
+          }
+
+          // Deduct target's bet
+          userData[targetId].cash -= betAmount;
+          saveData();
+
+          // Animate and execute duel
+          const animations = duel.getAnimations();
+          for (const anim of animations) {
+            await challengeMsg.edit({ content: anim, embeds: [] });
+            await new Promise(r => setTimeout(r, 800));
+          }
+
+          // Execute duel
+          const duelResult = duel.executeDuel(result.challenge);
+          duelResult.challengerId = userId;
+
+          // Award winner
+          userData[duelResult.winnerId].cash += duelResult.winAmount;
+          saveData();
+          await updateLeaderboardForUser(duelResult.winnerId, client.guilds.cache);
+
+          // Show result
+          const resultEmbed = duel.createResultEmbed(
+            duelResult,
+            message.author.username,
+            message.mentions.users.first()?.username || 'Opponent'
+          );
+
+          await challengeMsg.edit({ content: '', embeds: [resultEmbed] });
+          await challengeMsg.reactions.removeAll().catch(() => { });
+
+        } else {
+          // Decline duel
+          duel.declineChallenge(targetId);
+
+          // Refund challenger
+          userData[userId].cash += betAmount;
+          saveData();
+
+          await challengeMsg.edit({
+            content: `❌ <@${targetId}> declined the duel! Bet refunded.`,
+            embeds: []
+          });
+          await challengeMsg.reactions.removeAll().catch(() => { });
+        }
+
+        gameManager.endGame(userId, false);
+        duel.endChallenge(userId);
+      });
+
+      reactionCollector.on('end', (collected, reason) => {
+        if (reason === 'time' && collected.size === 0) {
+          // Timeout - refund challenger
+          userData[userId].cash += betAmount;
+          saveData();
+
+          challengeMsg.edit({
+            content: `⏰ Duel expired! <@${targetId}> didn't respond. Bet refunded.`,
+            embeds: []
+          }).catch(() => { });
+          challengeMsg.reactions.removeAll().catch(() => { });
+
+          gameManager.endGame(userId, false);
+          duel.endChallenge(userId);
+        }
+      });
+
+      return true;
+    }
+
+    // 🎰 Poker Game (BETA)
+    if (command === "!poker") {
+      const subCommand = args[1]?.toLowerCase();
+      const channelId = message.channel.id;
+
+      // Show help if no subcommand
+      if (!subCommand) {
+        return message.reply(poker.getHelpText());
+      }
+
+      // Create table
+      if (subCommand === 'create') {
+        // Check for active game
+        if (!gameManager.canStartGame(userId)) {
+          const blockedMsg = gameManager.getBlockedMessage(userId);
+          return message.reply(blockedMsg || "❌ You already have an active game!");
+        }
+
+        const buyIn = parseInt(args[2]) || poker.DEFAULT_BUY_IN;
+
+        if (userData[userId].cash < buyIn) {
+          return message.reply(`❌ You need at least $${buyIn} to create a table!`);
+        }
+
+        const result = poker.createTable(channelId, userId, buyIn);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+
+        // Deduct buy-in and join as host
+        userData[userId].cash -= buyIn;
+        saveData();
+        poker.joinTable(channelId, userId);
+
+        // Register with game manager
+        gameManager.registerGame(userId, {
+          game: 'poker',
+          channelId: channelId,
+          betAmount: buyIn,
+          cleanup: () => {
+            const table = poker.getTable(channelId);
+            if (table) {
+              const player = table.players.get(userId);
+              if (player) {
+                userData[userId].cash += player.chips;
+                saveData();
+              }
+            }
+            poker.closeTable(channelId);
+          }
+        });
+
+        const embed = new EmbedBuilder()
+          .setTitle('🎰 Poker Table Created (BETA)')
+          .setDescription(
+            `> ⚠️ **This is a BETA feature!**\n\n` +
+            `**Host:** <@${userId}>\n` +
+            `**Buy-in:** $${buyIn}\n` +
+            `**Players:** 1/${poker.MAX_PLAYERS}\n\n` +
+            `Use \`!poker join\` to join the table!`
+          )
+          .setColor('#FFD700')
+          .setFooter({ text: 'Table closes after 5 minutes of inactivity' });
+
+        return message.reply({ embeds: [embed] });
+      }
+
+      // Join table
+      if (subCommand === 'join') {
+        const table = poker.getTable(channelId);
+        if (!table) {
+          return message.reply('❌ No table in this channel! Use `!poker create` to start one.');
+        }
+
+        if (!gameManager.canStartGame(userId)) {
+          const blockedMsg = gameManager.getBlockedMessage(userId);
+          return message.reply(blockedMsg || "❌ You already have an active game!");
+        }
+
+        if (userData[userId].cash < table.buyIn) {
+          return message.reply(`❌ You need at least $${table.buyIn} to join!`);
+        }
+
+        const result = poker.joinTable(channelId, userId);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+
+        userData[userId].cash -= table.buyIn;
+        saveData();
+
+        gameManager.registerGame(userId, {
+          game: 'poker',
+          channelId: channelId,
+          betAmount: table.buyIn,
+          cleanup: () => poker.leaveTable(channelId, userId)
+        });
+
+        return message.reply(`✅ <@${userId}> joined the table! (${table.players.size}/${poker.MAX_PLAYERS} players)`);
+      }
+
+      // Leave table
+      if (subCommand === 'leave') {
+        const result = poker.leaveTable(channelId, userId);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+
+        if (result.refund) {
+          userData[userId].cash += result.refund;
+          saveData();
+        }
+
+        gameManager.endGame(userId, false);
+
+        if (result.tableClosed) {
+          return message.reply('✅ You left the table. Table closed (no players remaining).');
+        }
+        return message.reply(`✅ You left the table. Refunded: $${result.refund}`);
+      }
+
+      // Start round (host only)
+      if (subCommand === 'start') {
+        const table = poker.getTable(channelId);
+        if (!table) {
+          return message.reply('❌ No table in this channel!');
+        }
+
+        if (table.hostId !== userId) {
+          return message.reply('❌ Only the host can start the round!');
+        }
+
+        const result = poker.startRound(channelId);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+
+        // Deal flop immediately for simplified flow
+        poker.dealCommunityCards(table);
+
+        const embed = new EmbedBuilder()
+          .setTitle('🎰 Round Started! (BETA)')
+          .setDescription(
+            `**Pot:** $${table.pot}\n` +
+            `**Community Cards:** ${table.communityCards.map(c => c.display).join(' ')}\n\n` +
+            `Your cards have been dealt (check DMs)!\n\n` +
+            `Commands: \`fold\`, \`call\`, \`raise <amount>\``
+          )
+          .setColor('#00FF00');
+
+        await message.reply({ embeds: [embed] });
+
+        // Send hole cards to each player via DM
+        for (const [playerId, player] of table.players) {
+          try {
+            const user = await client.users.fetch(playerId);
+            await user.send(`🃏 Your poker cards: **${player.holeCards.map(c => c.display).join(' ')}**`);
+          } catch (e) {
+            // DMs disabled, show in channel
+            message.channel.send(`<@${playerId}>, check your hand: ||${player.holeCards.map(c => c.display).join(' ')}||`);
+          }
+        }
+
+        return true;
+      }
+
+      // Fold
+      if (subCommand === 'fold') {
+        const result = poker.fold(channelId, userId);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+
+        // Check if only one player left
+        const activePlayers = [...result.table.players.values()].filter(p => !p.folded);
+        if (activePlayers.length === 1) {
+          const endResult = poker.endRound(channelId);
+          const winnerId = endResult.result.winners[0];
+
+          return message.reply(
+            `📝 <@${userId}> folded!\n\n` +
+            `🏆 <@${winnerId}> wins the pot of $${endResult.result.pot}!`
+          );
+        }
+
+        return message.reply(`📝 <@${userId}> folded.`);
+      }
+
+      // Call/Check
+      if (subCommand === 'call' || subCommand === 'check') {
+        const result = poker.call(channelId, userId);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+        return message.reply(`✅ <@${userId}> called. Pot: $${result.table.pot}`);
+      }
+
+      // Raise
+      if (subCommand === 'raise') {
+        const amount = parseInt(args[2]);
+        if (isNaN(amount) || amount <= 0) {
+          return message.reply('❌ Usage: `!poker raise <amount>`');
+        }
+
+        const result = poker.raise(channelId, userId, amount);
+        if (!result.success) {
+          return message.reply(`❌ ${result.error}`);
+        }
+        return message.reply(`💰 <@${userId}> raised to $${result.table.currentBet}! Pot: $${result.table.pot}`);
+      }
+
+      // End round / Showdown
+      if (subCommand === 'showdown' || subCommand === 'end') {
+        const table = poker.getTable(channelId);
+        if (!table || table.phase === 'waiting') {
+          return message.reply('❌ No active round!');
+        }
+
+        // Deal remaining community cards
+        while (table.communityCards.length < 5) {
+          poker.dealCommunityCards(table);
+        }
+
+        const result = poker.endRound(channelId);
+        const winnerMentions = result.result.winners.map(id => `<@${id}>`).join(', ');
+
+        const embed = new EmbedBuilder()
+          .setTitle('🎰 Showdown!')
+          .setDescription(
+            `**Community:** ${table.communityCards.map(c => c.display).join(' ')}\n\n` +
+            `🏆 **Winner(s):** ${winnerMentions}\n` +
+            `💰 **Pot:** $${result.result.pot}`
+          )
+          .setColor('#FFD700');
+
+        if (result.result.hands.length > 0) {
+          const handInfo = result.result.hands.slice(0, 3).map(h =>
+            `<@${h.playerId}>: ${h.handName} (${h.holeCards.map(c => c.display).join(' ')})`
+          ).join('\n');
+          embed.addFields({ name: 'Hands', value: handInfo });
+        }
+
+        return message.reply({ embeds: [embed] });
+      }
+
+      // Close table (host only)
+      if (subCommand === 'close') {
+        const table = poker.getTable(channelId);
+        if (!table) {
+          return message.reply('❌ No table in this channel!');
+        }
+
+        if (table.hostId !== userId) {
+          return message.reply('❌ Only the host can close the table!');
+        }
+
+        // Refund all players
+        for (const [playerId, player] of table.players) {
+          userData[playerId].cash += player.chips;
+          gameManager.endGame(playerId, false);
+        }
+        saveData();
+
+        poker.closeTable(channelId);
+        return message.reply('✅ Poker table closed. All chips refunded.');
+      }
+
+      return message.reply(poker.getHelpText());
     }
 
     // If command doesn't match any game command, return false

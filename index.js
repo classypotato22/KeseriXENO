@@ -15,40 +15,42 @@ const shopSystem = require("./games/shop");
 const helpers = require("./utils/helpers/helpers");
 const permissions = require("./utils/permissions/permissions");
 const leaderboardCache = require("./utils/leaderboardCache");
+const gameManager = require("./utils/gameManager");
+const webPanel = require("./web/panel");
 
 // Card emoji mapping for games
 const cardEmojiMap = {
   // Suits
   "♠": "♠️", "♣": "♣️", "♥": "♥️", "♦": "♦️",
-  
+
   // Custom card emojis with actual IDs
   // Test if custom emojis work, fallback to Unicode/text if not
   // Spades
-  "SA": "<:SA:1460661916711129200>", "S2": "<:S2:1460661897832693959>", "S3": "<:S3:1460661900261199902>", "S4": "<:S4:1460661902144180358>", "S5": "<:S5:1460661904463888475>", 
-  "S6": "<:S6:1460661906405720227>", "S7": "<:S7:1460661908263796932>", "S8": "<:S8:1460661910130131097>", "S9": "<:S9:1460661912843980912>", "S10": "<:S10:1460661914639138979>", 
+  "SA": "<:SA:1460661916711129200>", "S2": "<:S2:1460661897832693959>", "S3": "<:S3:1460661900261199902>", "S4": "<:S4:1460661902144180358>", "S5": "<:S5:1460661904463888475>",
+  "S6": "<:S6:1460661906405720227>", "S7": "<:S7:1460661908263796932>", "S8": "<:S8:1460661910130131097>", "S9": "<:S9:1460661912843980912>", "S10": "<:S10:1460661914639138979>",
   "SJ": "🂫", "SQ": "<:SQ:1460661920897040538>", "SK": "<:SK:1460661918611144941>",
-  
+
   // Hearts  
   "HA": "<:HA:1460661890408775838>", "H2": "<:H2:1460661869168820384>", "H3": "<:H3:1460661870980497552>", "H4": "<:H4:1460661872989700412>", "H5": "<:H5:1460661875611271282>",
   "H6": "<:H6:1460661878425391137>", "H7": "<:H7:1460661880518348841>", "H8": "<:H8:1460661882909233236>", "H9": "<:H9:1460661885249519919>", "H10": "<:H10:1460661888043192340>",
   "HJ": "🂻", "HQ": "<:HQ:1460661895617839254>", "HK": "<:HK:1460661893088678162>",
-  
+
   // Diamonds
   "DA": "<:DA:1460661862923505826>", "D2": "<:D2:1460661843306483796>", "D3": "<:D3:1460661845731049721>", "D4": "<:D4:1460661847932928154>", "D5": "<:D5:1460661850244124876>",
   "D6": "<:D6:1460661852366442580>", "D7": "<:D7:1460661855197331497>", "D8": "<:D8:1460661857215053998>", "D9": "<:D9:1460661859026735391>", "D10": "<:D10:1460661860885070018>",
   "DJ": "🃋", "DQ": "<:DQ:1460661867310612554>", "DK": "<:DK:1460661864764674141>",
-  
+
   // Clubs
   "CA": "<:CA:1460661837816270971>", "C2": "<:C2:1460661820200325173>", "C3": "<:C3:1460661822175576075>", "C4": "<:C4:1460661824142839863>", "C5": "<:C5:1460661826319548670>",
   "C6": "<:C6:1460661828219572225>", "C7": "<:C7:1460661830258266325>", "C8": "<:C8:1460661832158019655>", "C9": "<:C9:1460661834129473546>", "C10": "<:C10:1460661835945480213>",
   "CJ": "🃛", "CQ": "<:CQ:1460661841775693854>", "CK": "<:CK:1460661839783530652>",
-  
+
   // Fallback to Unicode cards if custom emojis fail
   "A♠": "🂡", "2♠": "🂢", "3♠": "🂣", "4♠": "🂤", "5♠": "🂥", "6♠": "🂦", "7♠": "🂧", "8♠": "🂨", "9♠": "🂩", "10♠": "🂪", "J♠": "🂫", "Q♠": "🂭", "K♠": "🂮",
   "A♥": "🂱", "2♥": "🂲", "3♥": "🂳", "4♥": "🂴", "5♥": "🂵", "6♥": "🂶", "7♥": "🂷", "8♥": "🂸", "9♥": "🂹", "10♥": "🂺", "J♥": "🂻", "Q♥": "🂽", "K♥": "🂾",
   "A♦": "🃁", "2♦": "🃂", "3♦": "🃃", "4♦": "🃄", "5♦": "🃅", "6♦": "🃆", "7♦": "🃇", "8♦": "🃈", "9♦": "🃉", "10♦": "🃊", "J♦": "🃋", "Q♦": "🃍", "K♦": "🃎",
   "A♣": "🃑", "2♣": "🃒", "3♣": "🃓", "4♣": "🃔", "5♣": "🃕", "6♣": "🃖", "7♣": "🃗", "8♣": "🃘", "9♣": "🃙", "10♣": "🃚", "J♣": "🃛", "Q♣": "🃝", "K♣": "🃞",
-  
+
   // Game controls
   "BLANK": "<:BLANK:1460661818102911169>", // Custom card back
   "hit": "<:HEADS:1460658618918764655>",
@@ -74,14 +76,14 @@ client.commands = new Collection();
 // Load commands dynamically
 function loadCommands() {
   const commandFolders = fs.readdirSync('./commands');
-  
+
   for (const folder of commandFolders) {
     const commandFiles = fs.readdirSync(`./commands/${folder}`).filter(file => file.endsWith('.js'));
-    
+
     for (const file of commandFiles) {
       const filePath = path.join(__dirname, 'commands', folder, file);
       const command = require(filePath);
-      
+
       if (command.name) {
         client.commands.set(command.name, command);
         console.log(`✅ Loaded command: ${command.name} from ${folder}/${file}`);
@@ -125,22 +127,22 @@ function saveData() {
  */
 async function updateLeaderboardForUser(userId, guilds) {
   if (!userId || !guilds) return;
-  
+
   const userDataEntry = userData[userId];
   if (!userDataEntry) return;
-  
+
   // Calculate total money
   const cash = userDataEntry.cash || 0;
   const bank = userDataEntry.bank || 0;
   const oldBalance = userDataEntry.balance || 0; // Backwards compatibility
   const totalMoney = cash + bank + oldBalance;
-  
+
   // Update leaderboard for each guild the user is in
   for (const [guildId, guild] of guilds) {
     try {
       // Check if user is member of this guild
       const member = await guild.members.fetch(userId).catch(() => null);
-      
+
       if (member) {
         // Update money leaderboard
         leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
@@ -159,18 +161,18 @@ async function updateLeaderboardForUser(userId, guilds) {
  */
 async function updateGameLeaderboardForUser(userId, gameType, guilds) {
   if (!userId || !gameType || !guilds) return;
-  
+
   const userDataEntry = userData[userId];
   if (!userDataEntry || !userDataEntry.wins) return;
-  
+
   const wins = userDataEntry.wins[gameType] || 0;
-  
+
   // Update leaderboard for each guild the user is in
   for (const [guildId, guild] of guilds) {
     try {
       // Check if user is member of this guild
       const member = await guild.members.fetch(userId).catch(() => null);
-      
+
       if (member) {
         // Update game leaderboard
         leaderboardCache.updateGameLeaderboard(guildId, userId, gameType, wins);
@@ -186,34 +188,48 @@ async function updateGameLeaderboardForUser(userId, gameType, guilds) {
 // Bot ready event
 client.once('ready', async () => {
   console.log(`🤖 Bot logged in as ${client.user.tag}!`);
-  
+
   // Load data
   loadData();
-  
+
   // Load commands
   loadCommands();
-  
+
   // Load and rebuild leaderboard cache
   leaderboardCache.loadCache();
   await leaderboardCache.rebuildCache(userData, client);
-  
+
+  // Start periodic cleanup for stale games
+  gameManager.startPeriodicCleanup(userData, saveData);
+  console.log('🎮 Game manager cleanup started');
+
+  // Start web panel (optional - set WEB_PANEL_ENABLED=true in .env)
+  if (process.env.WEB_PANEL_ENABLED === 'true') {
+    webPanel.init({
+      client: client,
+      userData: userData,
+      saveData: saveData,
+      port: parseInt(process.env.WEB_PANEL_PORT) || 3000
+    });
+  }
+
   console.log('🚀 Bot is ready!');
 });
 
 // Helper function to extract multiple role IDs
 function extractMultipleRoleIds(input) {
   if (!input || input.toLowerCase() === 'none') return null;
-  
+
   // Split by commas and clean each role ID
   const roleIds = input.split(',').map(id => helpers.extractRoleId(id.trim())).filter(id => id);
-  
+
   return roleIds.length > 0 ? (roleIds.length === 1 ? roleIds[0] : roleIds) : null;
 }
 
 // Handle interactive item creation response
 async function handleItemCreationResponse(message, session) {
   const response = message.content.trim();
-  
+
   if (response.toLowerCase() === 'cancel') {
     const sessionKey = Array.from(itemCreationSessions.entries()).find(([key, value]) => value === session)?.[0];
     if (sessionKey) itemCreationSessions.delete(sessionKey);
@@ -223,7 +239,7 @@ async function handleItemCreationResponse(message, session) {
   if (response.toLowerCase() === 'back') {
     if (session.currentStep > 0) {
       session.currentStep--;
-      
+
       // Show the previous step
       const steps = [
         { key: 'name', title: 'Item Name', description: 'Enter the name of the item:', validation: (val) => val.length > 0 },
@@ -241,10 +257,10 @@ async function handleItemCreationResponse(message, session) {
         { key: 'role_removed', title: 'Role(s) Removed', description: 'Enter role ID(s) to remove when item is bought (separate multiple with commas, or "none"):', validation: (val) => true },
         { key: 'required_balance', title: 'Required Balance', description: 'Enter minimum total balance (cash+bank) required to buy (or 0):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= 0 }
       ];
-      
+
       const currentStep = steps[session.currentStep];
       const currentValue = session.data[currentStep.key] || 'Not set';
-      
+
       const embed = new EmbedBuilder()
         .setTitle("🛍️ Interactive Item Creation")
         .setDescription(`**Step ${session.currentStep + 1}/${steps.length}: ${currentStep.title}**\n${currentStep.description}\n\n📝 **Current value:** ${currentValue}`)
@@ -275,7 +291,7 @@ async function handleItemCreationResponse(message, session) {
   ];
 
   const currentStep = steps[session.currentStep];
-  
+
   if (!currentStep.validation(response)) {
     return message.reply(`❌ Invalid input for ${currentStep.title}. ${currentStep.description}`);
   }
@@ -326,9 +342,9 @@ async function handleItemCreationResponse(message, session) {
         session.data.usage_message
       );
 
-      const usableText = session.data.usable === true ? "Goes to inventory" : 
-                        session.data.usable === false ? "Immediate use" : "Collectible only";
-      
+      const usableText = session.data.usable === true ? "Goes to inventory" :
+        session.data.usable === false ? "Immediate use" : "Collectible only";
+
       const confirmEmbed = new EmbedBuilder()
         .setTitle("✅ Item Created Successfully!")
         .setDescription(`**${session.data.name}** has been added to the shop!`)
@@ -348,11 +364,11 @@ async function handleItemCreationResponse(message, session) {
         .setColor(0x00AE86);
 
       await message.reply({ embeds: [confirmEmbed] });
-      
+
       // Clean up session
       const sessionKey = Array.from(itemCreationSessions.entries()).find(([key, value]) => value === session)?.[0];
       if (sessionKey) itemCreationSessions.delete(sessionKey);
-      
+
     } catch (error) {
       console.error("Error creating item:", error);
       message.reply("❌ An error occurred while creating the item.");
@@ -375,7 +391,7 @@ client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
 
   const userId = message.author.id;
-  
+
   // Initialize user data
   const wasInitialized = helpers.initializeUserData(userData, userId);
   if (wasInitialized) {
@@ -402,10 +418,16 @@ client.on('messageCreate', async (message) => {
     const helpMsg = `
   🎰 **Casino Games**
   - \`!bj\`, \`!blackjack\` – Play blackjack
-  - \`!slots\`, \`!sm\` – Play slots
+  - \`!slots\`, \`!sm\` – Play slots  
   - \`!roulette\` – Play roulette
   - \`!rr\`, \`!russian\` – Russian roulette
-  - \`!chickenfight <bet>\`, \`!cf <bet>\` – Chicken Fight (risk vs greed game)
+  - \`!chickenfight <bet>\`, \`!cf <bet>\` – Chicken Fight
+  - \`!double <bet>\`, \`!dn <bet>\` – Double or Nothing
+  - \`!dice <bet> <type>\` – Dice (1-6, high, low, odd, even)
+  - \`!spin <bet>\` – Lucky Spin wheel
+  - \`!mines <bet> [mines]\` – Mines (reveal tiles, avoid bombs)
+  - \`!duel @user <bet>\` – 1v1 PvP duel
+  - \`!poker\` – Poker table (BETA)
 
   🛍️ **Shop & Economy**
   - \`!shop\` – View available items
@@ -492,14 +514,14 @@ client.on('messageCreate', async (message) => {
 
   // Execute games commands
   if (!commandExecuted && client.commands.has('games')) {
-    const gamesContext = { 
-      ...commandContext, 
-      blackjack, 
-      slotmachine, 
-      roulette, 
-      russian, 
+    const gamesContext = {
+      ...commandContext,
+      blackjack,
+      slotmachine,
+      roulette,
+      russian,
       doubleornothing,
-      cardEmojiMap 
+      cardEmojiMap
     };
     const gamesResult = await client.commands.get('games').execute(message, args, client, gamesContext);
     if (gamesResult !== false) {
@@ -525,24 +547,24 @@ client.on('messageCreate', async (message) => {
 client.on('guildMemberRemove', (member) => {
   const guildId = member.guild.id;
   const userId = member.user.id;
-  
+
   // Remove user from this guild's leaderboards
   leaderboardCache.removeUserFromGuild(guildId, userId);
-  
+
   console.log(`👋 User ${member.user.tag} left ${member.guild.name}, removed from leaderboards`);
 });
 
 // Global error handlers to prevent crashes
 process.on('unhandledRejection', (reason, promise) => {
   console.error('❌ Unhandled promise rejection:', reason);
-  
+
   // Check if it's a socket error (network issue)
   if (reason?.code === 'UND_ERR_SOCKET') {
     console.warn('⚠️ Network socket error detected. The bot will continue running...');
     // Don't exit - let Discord.js handle reconnection
     return;
   }
-  
+
   // Log but don't crash for other rejections
   console.error('Promise:', promise);
 });

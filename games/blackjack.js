@@ -148,4 +148,45 @@ function standBoss(userId) {
   };
 }
 
-module.exports = { start, hit, stand, getHandTotal, startBossRound, standBoss };
+/**
+ * Check if user has an active blackjack game
+ * @param {string} userId - User ID
+ * @returns {object|null} Active game state or null
+ */
+function getActiveGame(userId) {
+  return activeGames[userId] || null;
+}
+
+/**
+ * Force end a game (for cleanup/timeout)
+ * @param {string} userId - User ID
+ * @returns {boolean} True if game was ended
+ */
+function forceEndGame(userId) {
+  if (activeGames[userId]) {
+    delete activeGames[userId];
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Check if any game is active for user
+ * @param {string} userId - User ID
+ * @returns {boolean} True if user has active game
+ */
+function hasActiveGame(userId) {
+  return !!activeGames[userId];
+}
+
+module.exports = {
+  start,
+  hit,
+  stand,
+  getHandTotal,
+  startBossRound,
+  standBoss,
+  getActiveGame,
+  forceEndGame,
+  hasActiveGame
+};

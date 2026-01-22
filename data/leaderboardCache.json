@@ -8,7 +8,7 @@
       },
       {
         "userId": "1438056195322806322",
-        "value": 6275,
+        "value": 6785,
         "rank": 2
       },
       {
@@ -35,12 +35,24 @@
         "rank": 1
       }
     ],
-    "roulette": [],
-    "russian": [],
+    "roulette": [
+      {
+        "userId": "1438056195322806322",
+        "value": 1,
+        "rank": 1
+      }
+    ],
+    "russian": [
+      {
+        "userId": "1438056195322806322",
+        "value": 1,
+        "rank": 1
+      }
+    ],
     "doubleornothing": [
       {
         "userId": "1438056195322806322",
-        "value": 2,
+        "value": 3,
         "rank": 1
       }
     ]

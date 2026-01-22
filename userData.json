@@ -13,15 +13,16 @@
     "lastRob": 1768724048303
   },
   "1438056195322806322": {
-    "cash": 6275,
+    "cash": 6785,
     "bank": 0,
     "wins": {
       "blackjack": 0,
       "slots": 0,
-      "roulette": 0,
-      "russian": 0,
+      "roulette": 1,
+      "russian": 1,
       "slotmachine": 1,
-      "doubleornothing": 2
+      "doubleornothing": 3,
+      "dice": 1
     },
     "lastWork": 1768727499394,
     "lastCrime": 1768727501995,
