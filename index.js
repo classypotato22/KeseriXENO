@@ -9,14 +9,20 @@ const slotmachine = require("./games/slotmachine");
 const roulette = require("./games/roulette");
 const russian = require("./games/russianroulette");
 const doubleornothing = require("./games/doubleornothing");
-const shopSystem = require("./games/shop");
 
 // Import utilities
 const helpers = require("./utils/helpers/helpers");
 const permissions = require("./utils/permissions/permissions");
-const leaderboardCache = require("./utils/leaderboardCache");
 const gameManager = require("./utils/gameManager");
 const webPanel = require("./web/panel");
+
+// Import unified MongoDB-backed services
+const services = require("./services");
+const economy = services.economy;
+const leaderboardCache = services.leaderboard; // MongoDB-backed
+const userCache = services.users;
+const guildCache = services.guilds;
+const shopService = services.shop;
 
 // Card emoji mapping for games
 const cardEmojiMap = {
@@ -94,123 +100,213 @@ function loadCommands() {
   }
 }
 
+// ============================================================================
+// MONGODB-BACKED USER DATA PROXY
+// This provides backward compatibility - commands using userData[userId] 
+// will automatically read from MongoDB
+// ============================================================================
 
+/**
+ * Create a proxy that fetches data from MongoDB on demand
+ * For backward compatibility with existing commands
+ */
+const userDataCache = new Map(); // Temporary cache for sync access
 
-// Load user data for economy
-const dataPath = path.join(__dirname, 'userData.json');
-let userData = {};
-
-function loadData() {
-  try {
-    if (fs.existsSync(dataPath)) {
-      const data = fs.readFileSync(dataPath, 'utf8');
-      userData = JSON.parse(data);
+// Wrapper for userData that will gradually migrate to async
+const userData = new Proxy({}, {
+  get(target, prop) {
+    // Return cached data if exists
+    if (userDataCache.has(prop)) {
+      return userDataCache.get(prop);
     }
+    // Return empty object for unknown users (will be initialized on first command)
+    return undefined;
+  },
+  set(target, prop, value) {
+    userDataCache.set(prop, value);
+    return true;
+  },
+  has(target, prop) {
+    return userDataCache.has(prop);
+  }
+});
+
+/**
+ * Load user data from MongoDB into cache
+ */
+async function loadUserFromDB(userId) {
+  try {
+    const data = await economy.getUserData(userId);
+    userDataCache.set(userId, data);
+    return data;
   } catch (error) {
-    console.error('Error loading user data:', error);
-    userData = {};
+    console.error(`Error loading user ${userId} from DB:`, error);
+    return null;
   }
 }
 
-function saveData() {
+/**
+ * Save user data to MongoDB (replaces saveData)
+ */
+async function saveUserToDB(userId) {
   try {
-    fs.writeFileSync(dataPath, JSON.stringify(userData, null, 2));
+    const cached = userDataCache.get(userId);
+    if (!cached) return;
+
+    // Update MongoDB with cached values
+    await economy.setCash(userId, cached.cash || 0);
+
+    // Handle bank separately if changed
+    const current = await economy.getBalance(userId);
+    if (cached.bank !== undefined && cached.bank !== current.bank) {
+      // Bank changed - we need to update it
+      const Balance = require('./web/models/Balance');
+      const balance = await Balance.findOne({ discordId: userId });
+      if (balance) {
+        balance.bank = cached.bank;
+        await balance.save();
+      }
+    }
+
+    // Update timestamps if changed
+    if (cached.lastDaily) await economy.updateTimestamp(userId, 'lastDaily', new Date(cached.lastDaily));
+    if (cached.lastWork) await economy.updateTimestamp(userId, 'lastWork', new Date(cached.lastWork));
+    if (cached.lastCrime) await economy.updateTimestamp(userId, 'lastCrime', new Date(cached.lastCrime));
+    if (cached.lastRob) await economy.updateTimestamp(userId, 'lastRob', new Date(cached.lastRob));
+
   } catch (error) {
-    console.error('Error saving user data:', error);
+    console.error(`Error saving user ${userId} to DB:`, error);
   }
+}
+
+/**
+ * Legacy saveData function - now saves all cached data to MongoDB
+ */
+async function saveData() {
+  // Save all modified users to MongoDB
+  const promises = [];
+  for (const [userId] of userDataCache) {
+    promises.push(saveUserToDB(userId));
+  }
+  await Promise.all(promises);
+}
+
+/**
+ * Initialize user data (async version)
+ */
+async function initializeUserDataAsync(userId) {
+  const isNew = await economy.initializeUser(userId);
+  const data = await economy.getUserData(userId);
+  userDataCache.set(userId, data);
+  return isNew;
 }
 
 /**
  * Update leaderboard cache when a user's balance changes
- * @param {string} userId - User ID
- * @param {Object} guilds - Discord client guilds collection
  */
 async function updateLeaderboardForUser(userId, guilds) {
   if (!userId || !guilds) return;
 
-  const userDataEntry = userData[userId];
-  if (!userDataEntry) return;
+  try {
+    const balance = await economy.getBalance(userId);
+    const totalMoney = balance.total;
 
-  // Calculate total money
-  const cash = userDataEntry.cash || 0;
-  const bank = userDataEntry.bank || 0;
-  const oldBalance = userDataEntry.balance || 0; // Backwards compatibility
-  const totalMoney = cash + bank + oldBalance;
-
-  // Update leaderboard for each guild the user is in
-  for (const [guildId, guild] of guilds) {
-    try {
-      // Check if user is member of this guild
-      const member = await guild.members.fetch(userId).catch(() => null);
-
-      if (member) {
-        // Update money leaderboard
-        leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
+    // Update leaderboard for each guild the user is in
+    for (const [guildId, guild] of guilds) {
+      try {
+        const member = await guild.members.fetch(userId).catch(() => null);
+        if (member) {
+          await leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
+        }
+      } catch (err) {
+        // Silently skip if user not in guild
       }
-    } catch (err) {
-      // Silently skip if user not in guild
     }
+  } catch (error) {
+    console.error('Error updating leaderboard:', error);
   }
 }
 
 /**
- * Update game wins leaderboard when a user wins a game
- * @param {string} userId - User ID
- * @param {string} gameType - Game type: 'blackjack', 'slots', 'roulette', 'russian'
- * @param {Object} guilds - Discord client guilds collection
+ * Update game leaderboard when user wins
  */
-async function updateGameLeaderboardForUser(userId, gameType, guilds) {
-  if (!userId || !gameType || !guilds) return;
+async function updateGameLeaderboardForUser(userId, game, guilds) {
+  if (!userId || !game || !guilds) return;
 
-  const userDataEntry = userData[userId];
-  if (!userDataEntry || !userDataEntry.wins) return;
+  try {
+    const stats = await economy.getStats(userId);
+    const wins = stats.wins?.[game] || 0;
 
-  const wins = userDataEntry.wins[gameType] || 0;
-
-  // Update leaderboard for each guild the user is in
-  for (const [guildId, guild] of guilds) {
-    try {
-      // Check if user is member of this guild
-      const member = await guild.members.fetch(userId).catch(() => null);
-
-      if (member) {
-        // Update game leaderboard
-        leaderboardCache.updateGameLeaderboard(guildId, userId, gameType, wins);
+    for (const [guildId, guild] of guilds) {
+      try {
+        const member = await guild.members.fetch(userId).catch(() => null);
+        if (member) {
+          await leaderboardCache.updateGameLeaderboard(guildId, userId, game, wins);
+        }
+      } catch (err) {
+        // Silently skip if user not in guild
       }
-    } catch (err) {
-      // Silently skip if user not in guild
     }
+  } catch (error) {
+    console.error('Error updating game leaderboard:', error);
   }
 }
-
-
 
 // Bot ready event
 client.once('ready', async () => {
   console.log(`🤖 Bot logged in as ${client.user.tag}!`);
 
-  // Load data
-  loadData();
+  // Initialize all MongoDB services
+  try {
+    await services.init();
+    console.log('💰 All services ready (MongoDB-backed)');
+  } catch (error) {
+    console.error('❌ Failed to initialize services:', error.message);
+    console.error('⚠️ Bot will not function correctly without database!');
+  }
 
   // Load commands
   loadCommands();
 
-  // Load and rebuild leaderboard cache
+  // Cache all guilds the bot is in
+  for (const [guildId, guild] of client.guilds.cache) {
+    await guildCache.cacheGuild(guild);
+  }
+  console.log(`📊 Cached ${client.guilds.cache.size} guilds`);
+
+  // Rebuild leaderboards from balance data for each guild
+  console.log('🔄 Rebuilding leaderboards from balance data...');
+  for (const [guildId, guild] of client.guilds.cache) {
+    try {
+      // Get member IDs (use cache to avoid API calls)
+      const memberIds = guild.members.cache.map(m => m.id);
+      if (memberIds.length > 0) {
+        await leaderboardCache.rebuildLeaderboard(guildId, memberIds);
+      }
+    } catch (err) {
+      console.error(`Failed to rebuild leaderboard for ${guild.name}:`, err.message);
+    }
+  }
+  console.log('✅ Leaderboards rebuilt');
+
+  // Leaderboard service is now MongoDB-backed
   leaderboardCache.loadCache();
-  await leaderboardCache.rebuildCache(userData, client);
 
   // Start periodic cleanup for stale games
   gameManager.startPeriodicCleanup(userData, saveData);
   console.log('🎮 Game manager cleanup started');
 
-  // Start web panel (optional - set WEB_PANEL_ENABLED=true in .env)
+  // Start web panel (always enabled with MongoDB)
   if (process.env.WEB_PANEL_ENABLED === 'true') {
-    webPanel.init({
-      client: client,
-      userData: userData,
-      saveData: saveData,
-      port: parseInt(process.env.WEB_PANEL_PORT) || 3000
-    });
+    try {
+      await webPanel.init({
+        client: client,
+        port: parseInt(process.env.WEB_PANEL_PORT) || 3000
+      });
+      console.log('🌐 Web panel started successfully');
+    } catch (error) {
+      console.error('❌ Failed to start web panel:', error.message);
+    }
   }
 
   console.log('🚀 Bot is ready!');
@@ -219,10 +315,7 @@ client.once('ready', async () => {
 // Helper function to extract multiple role IDs
 function extractMultipleRoleIds(input) {
   if (!input || input.toLowerCase() === 'none') return null;
-
-  // Split by commas and clean each role ID
   const roleIds = input.split(',').map(id => helpers.extractRoleId(id.trim())).filter(id => id);
-
   return roleIds.length > 0 ? (roleIds.length === 1 ? roleIds[0] : roleIds) : null;
 }
 
@@ -245,134 +338,90 @@ async function handleItemCreationResponse(message, session) {
         { key: 'name', title: 'Item Name', description: 'Enter the name of the item:', validation: (val) => val.length > 0 },
         { key: 'description', title: 'Description', description: 'Enter a description for the item:', validation: (val) => val.length > 0 },
         { key: 'price', title: 'Price', description: 'Enter the price for the item (number only):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= 0 },
-        { key: 'icon', title: 'Icon', description: 'Enter an emoji icon for the item (or type "default" for 🔹):', validation: (val) => true },
-        { key: 'stock_remaining', title: 'Stock', description: 'Enter the stock amount (-1 for unlimited, or a positive number):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= -1 },
-        { key: 'usable', title: 'Usable', description: 'Can this item be used? (true=inventory, false=immediate, none=collectible):', validation: (val) => ['true', 'false', 'none'].includes(val.toLowerCase()) },
-        { key: 'sellable', title: 'Sellable', description: 'Can this item be sold back? (true/false):', validation: (val) => ['true', 'false'].includes(val.toLowerCase()) },
-        { key: 'time_limited', title: 'Time Limited', description: 'Is this item time-limited? (true/false):', validation: (val) => ['true', 'false'].includes(val.toLowerCase()) },
-        { key: 'time_duration', title: 'Time Duration', description: 'How long before the item expires? (e.g., 1d, 2h, 30m, 45s, or "none" if not time-limited):', validation: (val) => val.toLowerCase() === 'none' || shopSystem.parseTimeDuration(val) !== null },
-        { key: 'usage_message', title: 'Usage Message', description: 'Custom message when item is used (can include links/GIFs, or "none"):', validation: (val) => true },
-        { key: 'role_required', title: 'Required Role(s)', description: 'Enter role ID(s) required to buy this item (separate multiple with commas, or "none"):', validation: (val) => true },
-        { key: 'role_given', title: 'Role(s) Given', description: 'Enter role ID(s) to give when item is bought (separate multiple with commas, or "none"):', validation: (val) => true },
-        { key: 'role_removed', title: 'Role(s) Removed', description: 'Enter role ID(s) to remove when item is bought (separate multiple with commas, or "none"):', validation: (val) => true },
-        { key: 'required_balance', title: 'Required Balance', description: 'Enter minimum total balance (cash+bank) required to buy (or 0):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= 0 }
+        { key: 'requiredRole', title: 'Required Role', description: 'Enter required role ID/mention (or "none" for no requirement):', validation: () => true },
+        { key: 'category', title: 'Category', description: 'Enter the category for the item:', validation: (val) => val.length > 0 },
+        { key: 'emoji', title: 'Emoji', description: 'Enter an emoji for the item (or "none" for default):', validation: () => true },
+        { key: 'rolesGiven', title: 'Roles Given', description: 'Enter role IDs/mentions to give when purchased (comma-separated, or "none"):', validation: () => true },
+        { key: 'rolesRemoved', title: 'Roles Removed', description: 'Enter role IDs/mentions to remove when purchased (comma-separated, or "none"):', validation: () => true },
+        { key: 'limitedStock', title: 'Limited Stock', description: 'Enter stock limit (number, or "none" for unlimited):', validation: () => true },
+        { key: 'limitedTime', title: 'Limited Time', description: 'Enter time limit (e.g., "7d", "24h", or "none" for permanent):', validation: () => true },
+        { key: 'maxOwned', title: 'Max Owned', description: 'Enter max quantity a user can own (number, or "none" for unlimited):', validation: () => true }
       ];
 
-      const currentStep = steps[session.currentStep];
-      const currentValue = session.data[currentStep.key] || 'Not set';
-
+      const step = steps[session.currentStep];
       const embed = new EmbedBuilder()
         .setTitle("🛍️ Interactive Item Creation")
-        .setDescription(`**Step ${session.currentStep + 1}/${steps.length}: ${currentStep.title}**\n${currentStep.description}\n\n📝 **Current value:** ${currentValue}`)
+        .setDescription(`**Step ${session.currentStep + 1}/${steps.length}: ${step.title}**\n${step.description}`)
         .setColor(0x00AE86)
         .setFooter({ text: "Type 'cancel' to stop or 'back' to go to previous step" });
 
-      return message.reply({ embeds: [embed] });
+      await message.reply({ embeds: [embed] });
+      return;
     } else {
-      return message.reply("❌ You're already at the first step! Type 'cancel' to stop or continue with the current step.");
+      return message.reply("⚠️ You're already at the first step!");
     }
   }
 
+  // Process current step
   const steps = [
     { key: 'name', title: 'Item Name', description: 'Enter the name of the item:', validation: (val) => val.length > 0 },
     { key: 'description', title: 'Description', description: 'Enter a description for the item:', validation: (val) => val.length > 0 },
     { key: 'price', title: 'Price', description: 'Enter the price for the item (number only):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= 0 },
-    { key: 'icon', title: 'Icon', description: 'Enter an emoji icon for the item (or type "default" for 🔹):', validation: (val) => true },
-    { key: 'stock_remaining', title: 'Stock', description: 'Enter the stock amount (-1 for unlimited, or a positive number):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= -1 },
-    { key: 'usable', title: 'Usable', description: 'Can this item be used? (true=inventory, false=immediate, none=collectible):', validation: (val) => ['true', 'false', 'none'].includes(val.toLowerCase()) },
-    { key: 'sellable', title: 'Sellable', description: 'Can this item be sold back? (true/false):', validation: (val) => ['true', 'false'].includes(val.toLowerCase()) },
-    { key: 'time_limited', title: 'Time Limited', description: 'Is this item time-limited? (true/false):', validation: (val) => ['true', 'false'].includes(val.toLowerCase()) },
-    { key: 'time_duration', title: 'Time Duration', description: 'How long before the item expires? (e.g., 1d, 2h, 30m, 45s, or "none" if not time-limited):', validation: (val) => val.toLowerCase() === 'none' || shopSystem.parseTimeDuration(val) !== null },
-    { key: 'usage_message', title: 'Usage Message', description: 'Custom message when item is used (can include links/GIFs, or "none"):', validation: (val) => true },
-    { key: 'role_required', title: 'Required Role(s)', description: 'Enter role ID(s) required to buy this item (separate multiple with commas, or "none"):', validation: (val) => true },
-    { key: 'role_given', title: 'Role(s) Given', description: 'Enter role ID(s) to give when item is bought (separate multiple with commas, or "none"):', validation: (val) => true },
-    { key: 'role_removed', title: 'Role(s) Removed', description: 'Enter role ID(s) to remove when item is bought (separate multiple with commas, or "none"):', validation: (val) => true },
-    { key: 'required_balance', title: 'Required Balance', description: 'Enter minimum total balance (cash+bank) required to buy (or 0):', validation: (val) => !isNaN(parseInt(val)) && parseInt(val) >= 0 }
+    { key: 'requiredRole', title: 'Required Role', description: 'Enter required role ID/mention (or "none" for no requirement):', validation: () => true },
+    { key: 'category', title: 'Category', description: 'Enter the category for the item:', validation: (val) => val.length > 0 },
+    { key: 'emoji', title: 'Emoji', description: 'Enter an emoji for the item (or "none" for default):', validation: () => true },
+    { key: 'rolesGiven', title: 'Roles Given', description: 'Enter role IDs/mentions to give when purchased (comma-separated, or "none"):', validation: () => true },
+    { key: 'rolesRemoved', title: 'Roles Removed', description: 'Enter role IDs/mentions to remove when purchased (comma-separated, or "none"):', validation: () => true },
+    { key: 'limitedStock', title: 'Limited Stock', description: 'Enter stock limit (number, or "none" for unlimited):', validation: () => true },
+    { key: 'limitedTime', title: 'Limited Time', description: 'Enter time limit (e.g., "7d", "24h", or "none" for permanent):', validation: () => true },
+    { key: 'maxOwned', title: 'Max Owned', description: 'Enter max quantity a user can own (number, or "none" for unlimited):', validation: () => true }
   ];
 
   const currentStep = steps[session.currentStep];
 
   if (!currentStep.validation(response)) {
-    return message.reply(`❌ Invalid input for ${currentStep.title}. ${currentStep.description}`);
+    return message.reply(`❌ Invalid input for ${currentStep.title}. Please try again.`);
   }
 
-  // Process the response
-  let processedValue = response;
-  if (currentStep.key === 'price' || currentStep.key === 'stock_remaining' || currentStep.key === 'required_balance') {
-    processedValue = parseInt(response);
-  } else if (currentStep.key === 'usable') {
-    if (response.toLowerCase() === 'true') processedValue = true;
-    else if (response.toLowerCase() === 'false') processedValue = false;
-    else if (response.toLowerCase() === 'none') processedValue = null;
-  } else if (currentStep.key === 'sellable' || currentStep.key === 'time_limited') {
-    processedValue = response.toLowerCase() === 'true';
-  } else if (currentStep.key === 'icon' && response.toLowerCase() === 'default') {
-    processedValue = '🔹';
-  } else if (currentStep.key === 'time_duration' && response.toLowerCase() === 'none') {
-    processedValue = null;
-  } else if (currentStep.key === 'usage_message' && response.toLowerCase() === 'none') {
-    processedValue = null;
-  } else if (['role_required', 'role_given', 'role_removed'].includes(currentStep.key) && response.toLowerCase() === 'none') {
-    processedValue = null;
-  } else if (['role_required', 'role_given', 'role_removed'].includes(currentStep.key)) {
-    // Clean up role ID(s) from mention format and support multiple roles
-    processedValue = extractMultipleRoleIds(response);
+  // Store the response
+  if (currentStep.key === 'price') {
+    session.data[currentStep.key] = parseInt(response);
+  } else if (currentStep.key === 'rolesGiven' || currentStep.key === 'rolesRemoved') {
+    session.data[currentStep.key] = extractMultipleRoleIds(response);
+  } else if (currentStep.key === 'requiredRole') {
+    session.data[currentStep.key] = helpers.extractRoleId(response);
+  } else if (currentStep.key === 'limitedStock' || currentStep.key === 'maxOwned') {
+    session.data[currentStep.key] = response.toLowerCase() === 'none' ? null : parseInt(response);
+  } else if (currentStep.key === 'limitedTime') {
+    session.data[currentStep.key] = response.toLowerCase() === 'none' ? null : helpers.parseTimeDuration(response);
+  } else if (currentStep.key === 'emoji') {
+    session.data[currentStep.key] = response.toLowerCase() === 'none' ? '📦' : response;
+  } else {
+    session.data[currentStep.key] = response;
   }
 
-  session.data[currentStep.key] = processedValue;
   session.currentStep++;
 
+  // Check if we've completed all steps
   if (session.currentStep >= steps.length) {
-    // All data collected, create the item
-    try {
-      shopSystem.addItem(
-        session.data.name,
-        session.data.description,
-        session.data.price,
-        session.data.icon,
-        session.data.stock_remaining,
-        session.data.usable,
-        session.data.sellable,
-        session.data.role_required,
-        session.data.role_given,
-        session.data.role_removed,
-        session.data.required_balance,
-        session.data.time_limited,
-        session.data.time_duration,
-        session.data.usage_message
-      );
+    // Finalize item creation
+    shopSystem.addItem(session.data);
 
-      const usableText = session.data.usable === true ? "Goes to inventory" :
-        session.data.usable === false ? "Immediate use" : "Collectible only";
+    const embed = new EmbedBuilder()
+      .setTitle("✅ Item Created Successfully!")
+      .setDescription(`**${session.data.name}** has been added to the shop.`)
+      .addFields(
+        { name: '📝 Description', value: session.data.description, inline: false },
+        { name: '💰 Price', value: `$${session.data.price.toLocaleString()}`, inline: true },
+        { name: '📁 Category', value: session.data.category, inline: true },
+        { name: '🏷️ Emoji', value: session.data.emoji || '📦', inline: true }
+      )
+      .setColor(0x00FF00);
 
-      const confirmEmbed = new EmbedBuilder()
-        .setTitle("✅ Item Created Successfully!")
-        .setDescription(`**${session.data.name}** has been added to the shop!`)
-        .addFields(
-          { name: "📝 Description", value: session.data.description, inline: false },
-          { name: "💵 Price", value: `$${session.data.price}`, inline: true },
-          { name: "📦 Stock", value: session.data.stock_remaining === -1 ? "Unlimited" : session.data.stock_remaining.toString(), inline: true },
-          { name: "🔧 Usable", value: usableText, inline: true },
-          { name: "💰 Sellable", value: session.data.sellable ? "Yes" : "No", inline: true },
-          { name: "⏰ Time Limited", value: session.data.time_limited ? `Yes (${session.data.time_duration || 'No duration set'})` : "No", inline: true },
-          { name: "📜 Usage Message", value: session.data.usage_message || "None", inline: false },
-          { name: "👑 Required Role", value: session.data.role_required || "None", inline: true },
-          { name: "🎭 Role Given", value: session.data.role_given || "None", inline: true },
-          { name: "🗑️ Role Removed", value: session.data.role_removed || "None", inline: true },
-          { name: "💳 Required Balance", value: session.data.required_balance > 0 ? `$${session.data.required_balance}` : "None", inline: true }
-        )
-        .setColor(0x00AE86);
+    const sessionKey = Array.from(itemCreationSessions.entries()).find(([key, value]) => value === session)?.[0];
+    if (sessionKey) itemCreationSessions.delete(sessionKey);
 
-      await message.reply({ embeds: [confirmEmbed] });
-
-      // Clean up session
-      const sessionKey = Array.from(itemCreationSessions.entries()).find(([key, value]) => value === session)?.[0];
-      if (sessionKey) itemCreationSessions.delete(sessionKey);
-
-    } catch (error) {
-      console.error("Error creating item:", error);
-      message.reply("❌ An error occurred while creating the item.");
-    }
+    await message.reply({ embeds: [embed] });
   } else {
     // Continue to next step
     const nextStep = steps[session.currentStep];
@@ -392,12 +441,15 @@ client.on('messageCreate', async (message) => {
 
   const userId = message.author.id;
 
-  // Initialize user data
-  const wasInitialized = helpers.initializeUserData(userData, userId);
-  if (wasInitialized) {
-    saveData();
-    // Update leaderboard cache for new user
-    await updateLeaderboardForUser(userId, client.guilds.cache);
+  // Cache user data for web panel (non-blocking)
+  userCache.cacheUser(message.author, message.guild).catch(() => { });
+
+  // Initialize user data from MongoDB
+  if (!userDataCache.has(userId)) {
+    const isNew = await initializeUserDataAsync(userId);
+    if (isNew) {
+      await updateLeaderboardForUser(userId, client.guilds.cache);
+    }
   }
 
   // Handle interactive item creation sessions FIRST
@@ -445,26 +497,27 @@ client.on('messageCreate', async (message) => {
 
   👑 **Admin/Trusted Only**
   - \`!additem\` – Add new shop items (interactive)
-  - \`!delitem <name>\` – Delete shop items
-  - \`!setprice <item> <price>\` – Change item prices
-  - \`!editdesc <item> | <description>\` – Edit item descriptions
+  - \`!removeitem <item name>\` – Remove an item from the shop
+  - \`!edititem <item name>\` – Edit an existing item
+  - \`!addbal @user <amount>\` – Add balance to a user
+  - \`!removebal @user <amount>\` – Remove balance from user
+  - \`!resetuser @user\` – Reset a user's data
+  - \`!checkall\` – View all user data
+  - \`!web\` – Web panel status
 
-  👑 **Admin Only**
-  - \`!trust @user <add|remove>\` – Grant or revoke admin permissions
+💡 Use \`!help\` to show this message again`;
 
-  🆘 **Help**
-  - \`!help\` – Show this menu
-  - \`!help slots\` or \`!help sm\` – Slot machine guide
-  - \`!help roulette\` – Roulette guide
-    `;
-    return message.reply(helpMsg);
+    return message.channel.send(helpMsg);
   }
 
-  // Create shared context for all commands
+  // Create command context with MongoDB-backed services
   const commandContext = {
-    shopSystem,
     userData,
     saveData,
+    economy, // MongoDB-backed economy
+    shopService, // MongoDB-backed shop
+    userCache, // User caching service
+    guildCache, // Guild caching service
     itemCreationSessions,
     handleRoleChanges: helpers.handleRoleChanges,
     findMatchingItems: helpers.findMatchingItems,
@@ -561,17 +614,14 @@ process.on('unhandledRejection', (reason, promise) => {
   // Check if it's a socket error (network issue)
   if (reason?.code === 'UND_ERR_SOCKET') {
     console.warn('⚠️ Network socket error detected. The bot will continue running...');
-    // Don't exit - let Discord.js handle reconnection
     return;
   }
 
-  // Log but don't crash for other rejections
   console.error('Promise:', promise);
 });
 
 process.on('uncaughtException', (error) => {
   console.error('❌ Uncaught exception:', error);
-  // Don't exit immediately - try to keep bot running
   console.error('Bot will continue running despite the exception');
 });
 
@@ -589,6 +639,28 @@ client.on('ready', () => {
 // Warn event for API warnings
 client.on('warn', (info) => {
   console.warn('⚠️ Discord warning:', info);
+});
+
+// Graceful shutdown
+process.on('SIGINT', async () => {
+  console.log('🛑 Shutting down gracefully...');
+
+  // Save any pending data
+  await saveData();
+
+  // Close web panel
+  if (webPanel.isRunning()) {
+    await webPanel.stop();
+  }
+
+  // Shutdown all services (closes MongoDB, clears caches)
+  await services.shutdown();
+
+  // Destroy Discord client
+  client.destroy();
+
+  console.log('👋 Goodbye!');
+  process.exit(0);
 });
 
 // Login bot

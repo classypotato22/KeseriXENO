@@ -1,0 +1,140 @@
+.leaderboard-page {
+    padding-bottom: var(--space-xl);
+}
+
+.page-header {
+    margin-bottom: var(--space-xl);
+}
+
+.page-header h1 {
+    font-size: 2rem;
+    margin-bottom: var(--space-sm);
+}
+
+.page-header p {
+    color: var(--text-secondary);
+}
+
+/* Filters */
+.leaderboard-filters {
+    display: flex;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-lg);
+}
+
+.filter-btn {
+    padding: var(--space-sm) var(--space-lg);
+    background: var(--bg-card);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-weight: 500;
+    border: 1px solid transparent;
+}
+
+.filter-btn:hover {
+    background: var(--bg-card-hover);
+    color: var(--text-primary);
+}
+
+.filter-btn.active {
+    background: rgba(88, 101, 242, 0.1);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+}
+
+/* Leaderboard Table */
+.leaderboard-card {
+    padding: 0;
+    overflow: hidden;
+}
+
+.leaderboard-table {
+    width: 100%;
+}
+
+.leaderboard-table th {
+    padding: var(--space-md) var(--space-lg);
+    background: rgba(0, 0, 0, 0.2);
+}
+
+.leaderboard-table td {
+    padding: var(--space-md) var(--space-lg);
+}
+
+.rank-cell {
+    width: 80px;
+}
+
+.rank-badge {
+    font-size: 1.25rem;
+}
+
+.player-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+}
+
+.player-name {
+    font-weight: 500;
+}
+
+.money-cell {
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 500;
+}
+
+.money-cell.cash {
+    color: var(--accent-success);
+}
+
+.money-cell.bank {
+    color: var(--accent-primary);
+}
+
+.money-cell.total {
+    color: var(--accent-gold);
+    font-weight: 700;
+}
+
+/* Rank Highlighting */
+.rank-gold {
+    background: linear-gradient(90deg, rgba(255, 215, 0, 0.1) 0%, transparent 100%);
+}
+
+.rank-silver {
+    background: linear-gradient(90deg, rgba(192, 192, 192, 0.1) 0%, transparent 100%);
+}
+
+.rank-bronze {
+    background: linear-gradient(90deg, rgba(205, 127, 50, 0.1) 0%, transparent 100%);
+}
+
+.empty-state {
+    text-align: center;
+    padding: var(--space-2xl);
+    color: var(--text-muted);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .leaderboard-filters {
+        flex-wrap: wrap;
+    }
+
+    .filter-btn {
+        flex: 1;
+        min-width: 100px;
+    }
+
+    .leaderboard-table th,
+    .leaderboard-table td {
+        padding: var(--space-sm);
+        font-size: 0.9rem;
+    }
+
+    .money-cell.cash,
+    .money-cell.bank {
+        display: none;
+    }
+}

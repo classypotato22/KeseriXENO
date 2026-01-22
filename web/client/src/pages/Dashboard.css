@@ -1,0 +1,108 @@
+.dashboard {
+    padding-bottom: var(--space-xl);
+}
+
+.dashboard-header {
+    margin-bottom: var(--space-xl);
+}
+
+.user-info {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
+}
+
+.user-info h1 {
+    font-size: 1.5rem;
+    margin-bottom: var(--space-xs);
+}
+
+.connection-status {
+    margin-top: var(--space-xs);
+}
+
+/* Balance Section */
+.balance-section {
+    margin-bottom: var(--space-xl);
+}
+
+.balance-card .stat-value {
+    font-size: 2.5rem;
+}
+
+.balance-card.total {
+    background: linear-gradient(135deg, rgba(255, 215, 0, 0.1) 0%, rgba(255, 107, 107, 0.1) 100%);
+    border-color: rgba(255, 215, 0, 0.2);
+}
+
+.stat-value.cash {
+    color: var(--accent-success);
+}
+
+.stat-value.bank {
+    color: var(--accent-primary);
+}
+
+.stat-value.total-value {
+    background: var(--gradient-gold);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+.stat-value.wins {
+    color: var(--accent-success);
+}
+
+/* Stats Section */
+.stats-section,
+.wins-section,
+.history-section {
+    margin-bottom: var(--space-xl);
+}
+
+.stats-section h2,
+.wins-section h2,
+.history-section h2 {
+    margin-bottom: var(--space-md);
+    font-size: 1.25rem;
+    color: var(--text-secondary);
+}
+
+/* Game Wins Grid */
+.game-wins-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: var(--space-sm);
+}
+
+.game-win-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: var(--space-md);
+    background: var(--bg-card);
+    border-radius: var(--radius-sm);
+    text-transform: capitalize;
+}
+
+.game-wins {
+    font-weight: 600;
+    color: var(--accent-gold);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .user-info {
+        flex-direction: column;
+        text-align: center;
+    }
+
+    .balance-card .stat-value {
+        font-size: 1.75rem;
+    }
+
+    .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
