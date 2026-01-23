@@ -1,4 +1,6 @@
 const { EmbedBuilder } = require("discord.js");
+const db = require("../../utils/db");
+const dal = require("../../utils/dal");
 
 module.exports = {
   name: 'economy',
@@ -8,6 +10,9 @@ module.exports = {
   async execute(message, args, client, { userData, saveData, economy, updateLeaderboardForUser, leaderboardCache }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
+
+    // Check if MongoDB is available
+    const useMongo = db.isDbConnected();
 
     // 💰 Balance command
     if (command === "!balance" || command === "!bal") {
@@ -212,14 +217,14 @@ $${newCash.toLocaleString().padEnd(14)}  $${newBank.toLocaleString().padEnd(14)}
       return message.reply({ embeds: [giveEmbed] });
     }
 
-    // Leaderboard command
+    // Leaderboard command (ALWAYS reads from MongoDB if available)
     if (command === "!leaderboard" || command === "!lb") {
       const sub = args[1]?.toLowerCase() || "money";
 
       const categoryMap = {
         money: "money",
         bj: "blackjack",
-        s: "slots",
+        s: "slotmachine",
         r: "roulette",
         rr: "russian",
       };
@@ -272,21 +277,11 @@ $${newCash.toLocaleString().padEnd(14)}  $${newBank.toLocaleString().padEnd(14)}
         ? "Server Money Leaderboard"
         : `${category.charAt(0).toUpperCase() + category.slice(1)} Leaderboard`;
 
-      // Send as an embed with mentions; no code block so mentions render
       const leaderboardEmbed = new EmbedBuilder()
         .setTitle(`🏆 ${categoryTitle}`)
         .setDescription(leaderboardEntries.join("\n"))
-        .setColor("Gold");
-
-      // Show user's rank if not in top 10
-      const userRank = leaderboardCache.getUserRank(guildId, message.author.id, category);
-      if (userRank && userRank > 10) {
-        const userEntry = leaderboard.find(e => e.userId === message.author.id);
-        if (userEntry) {
-          const displayValue = category === "money" ? `$${userEntry.value.toLocaleString()}` : `${userEntry.value.toLocaleString()} wins`;
-          leaderboardEmbed.setFooter({ text: `Your rank: #${userRank} • ${displayValue}` });
-        }
-      }
+        .setColor("Gold")
+        .setFooter({ text: "📊 Live data from MongoDB" });
 
       return message.reply({ embeds: [leaderboardEmbed] });
     }

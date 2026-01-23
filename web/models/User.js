@@ -149,4 +149,6 @@ userSchema.methods.getPublicProfile = function () {
     };
 };
 
-module.exports = mongoose.model('User', userSchema);
+// Use existing model if available, otherwise create new one (prevents OverwriteModelError)
+module.exports = mongoose.models.User || mongoose.model('User', userSchema);
+
