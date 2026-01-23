@@ -1,56 +1,140 @@
-const fs = require('fs');
-const path = require('path');
+/**
+ * Shop Module (MongoDB-ONLY)
+ * 
+ * ALL shop and inventory data is stored in MongoDB.
+ * NO JSON files. NO file system access.
+ */
 
-// File paths for data persistence
-const shopDataPath = path.join(__dirname, '..', 'data', 'shop.json');
-const inventoryDataPath = path.join(__dirname, '..', 'data', 'inventory.json');
+const mongoose = require('mongoose');
 
-// Load existing data or create empty objects
+// ============================================================================
+// MONGODB MODELS
+// ============================================================================
+
+// Shop Schema - stores items per guild
+const shopSchema = new mongoose.Schema({
+    guildId: { type: String, required: true, index: true },
+    items: { type: Map, of: Object, default: new Map() }
+}, { timestamps: true });
+
+shopSchema.index({ guildId: 1 }, { unique: true });
+
+const ShopModel = mongoose.models.ShopData || mongoose.model('ShopData', shopSchema);
+
+// Inventory Schema - stores user inventories
+const inventorySchema = new mongoose.Schema({
+    discordId: { type: String, required: true, index: true },
+    guildId: { type: String, required: true, index: true },
+    items: [{
+        name: String,
+        purchasedAt: { type: Date, default: Date.now },
+        expiresAt: Date
+    }]
+}, { timestamps: true });
+
+inventorySchema.index({ discordId: 1, guildId: 1 }, { unique: true });
+
+const InventoryModel = mongoose.models.Inventory || mongoose.model('Inventory', inventorySchema);
+
+// ============================================================================
+// IN-MEMORY CACHE (for backwards compatibility with sync API)
+// Data is ALWAYS persisted to MongoDB
+// ============================================================================
+
 let shop = {};
 let userItems = {};
+let currentGuildId = null; // Track current guild context
 
-function loadData() {
-  try {
-    // Create data directory if it doesn't exist
-    const dataDir = path.dirname(shopDataPath);
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
+// ============================================================================
+// DATA LOADING/SAVING (MongoDB)
+// ============================================================================
+
+async function loadData(guildId = 'global') {
+    if (mongoose.connection.readyState !== 1) {
+        console.log('⚠️ MongoDB not connected, shop will initialize on first use');
+        return;
     }
 
-    // Load shop data
-    if (fs.existsSync(shopDataPath)) {
-      const shopData = fs.readFileSync(shopDataPath, 'utf8');
-      shop = JSON.parse(shopData);
+    try {
+        currentGuildId = guildId;
+        
+        // Load shop data
+        const shopDoc = await ShopModel.findOne({ guildId });
+        if (shopDoc && shopDoc.items) {
+            shop = Object.fromEntries(shopDoc.items);
+        } else {
+            shop = {};
+        }
+
+        // Load all inventories
+        const inventories = await InventoryModel.find({ guildId });
+        userItems = {};
+        for (const inv of inventories) {
+            userItems[inv.discordId] = inv.items.map(item => 
+                item.expiresAt ? item : item.name
+            );
+        }
+
+        console.log('✅ Shop data loaded from MongoDB');
+    } catch (error) {
+        console.error('❌ Error loading shop data:', error.message);
+        shop = {};
+        userItems = {};
+    }
+}
+
+async function saveShopData() {
+    if (mongoose.connection.readyState !== 1) {
+        console.error('❌ Cannot save shop: MongoDB not connected');
+        return;
     }
 
-    // Load inventory data
-    if (fs.existsSync(inventoryDataPath)) {
-      const inventoryData = fs.readFileSync(inventoryDataPath, 'utf8');
-      userItems = JSON.parse(inventoryData);
+    try {
+        const guildId = currentGuildId || 'global';
+        await ShopModel.findOneAndUpdate(
+            { guildId },
+            { $set: { items: new Map(Object.entries(shop)) } },
+            { upsert: true }
+        );
+    } catch (error) {
+        console.error('❌ Error saving shop data:', error.message);
     }
-  } catch (error) {
-    console.error('Error loading shop data:', error);
-  }
 }
 
-function saveShopData() {
-  try {
-    fs.writeFileSync(shopDataPath, JSON.stringify(shop, null, 2));
-  } catch (error) {
-    console.error('Error saving shop data:', error);
-  }
+async function saveInventoryData() {
+    if (mongoose.connection.readyState !== 1) {
+        console.error('❌ Cannot save inventory: MongoDB not connected');
+        return;
+    }
+
+    try {
+        const guildId = currentGuildId || 'global';
+        const operations = Object.entries(userItems).map(([discordId, items]) => ({
+            updateOne: {
+                filter: { discordId, guildId },
+                update: { 
+                    $set: { 
+                        items: items.map(item => 
+                            typeof item === 'string' 
+                                ? { name: item, purchasedAt: new Date() }
+                                : item
+                        )
+                    } 
+                },
+                upsert: true
+            }
+        }));
+
+        if (operations.length > 0) {
+            await InventoryModel.bulkWrite(operations);
+        }
+    } catch (error) {
+        console.error('❌ Error saving inventory data:', error.message);
+    }
 }
 
-function saveInventoryData() {
-  try {
-    fs.writeFileSync(inventoryDataPath, JSON.stringify(userItems, null, 2));
-  } catch (error) {
-    console.error('Error saving inventory data:', error);
-  }
-}
-
-// Load data on module initialization
-loadData();
+// Initialize on module load (will be empty until loadData is called)
+// loadData() should be called when bot is ready with proper guild context;
 
 function addItem(name, description, price, icon = "🔹", stockRemaining = -1, usable = false, sellable = true, roleRequired = null, roleGiven = null, roleRemoved = null, requiredBalance = 0, timeLimited = false, timeDuration = null, usageMessage = null) {
   shop[name] = { 

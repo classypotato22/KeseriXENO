@@ -90,7 +90,7 @@ router.get(
 
 /**
  * GET /api/leaderboard
- * Get global leaderboard
+ * Get global leaderboard (MongoDB-ONLY)
  */
 router.get(
     '/leaderboard',
@@ -100,32 +100,29 @@ router.get(
         try {
             const { type = 'total', limit = 10, skip = 0 } = req.query;
 
-            const leaderboard = await Balance.getLeaderboard(
+            // Use the MongoDB-backed leaderboard service
+            const leaderboardService = require('../../services/leaderboard');
+            
+            const leaderboard = await leaderboardService.getGlobalLeaderboard(
                 type,
                 parseInt(limit),
                 parseInt(skip)
             );
 
-            // Fetch usernames for display
-            const enrichedLeaderboard = await Promise.all(
-                leaderboard.map(async (entry, index) => {
-                    const user = await User.findOne({ discordId: entry.discordId });
-                    return {
-                        rank: parseInt(skip) + index + 1,
-                        discordId: entry.discordId,
-                        username: user?.username || 'Unknown',
-                        avatar: user?.avatar || null,
-                        cash: entry.cash,
-                        bank: entry.bank,
-                        total: entry.total || (entry.cash + entry.bank)
-                    };
-                })
-            );
-
+            // Data is already enriched with usernames from MongoDB
             res.json({
                 type,
-                count: enrichedLeaderboard.length,
-                leaderboard: enrichedLeaderboard
+                count: leaderboard.length,
+                leaderboard: leaderboard.map(entry => ({
+                    rank: entry.rank,
+                    discordId: entry.discordId,
+                    username: entry.username || 'Unknown',
+                    displayName: entry.displayName || entry.username || 'Unknown',
+                    avatar: entry.avatar || null,
+                    cash: entry.cash,
+                    bank: entry.bank,
+                    total: entry.total || (entry.cash + entry.bank)
+                }))
             });
         } catch (error) {
             console.error('Get leaderboard error:', error);

@@ -252,17 +252,53 @@ async function updateGameLeaderboardForUser(userId, game, guilds) {
   }
 }
 
+/**
+ * Sync user profile to MongoDB (PHASE 5 - User Sync)
+ * Called on every user interaction to keep profiles up-to-date
+ */
+async function syncUserToMongoDB(user, guild = null) {
+  if (!user || user.bot) return;
+  
+  try {
+    const guildInfo = guild ? {
+      id: guild.id,
+      name: guild.name,
+      isAdmin: false
+    } : null;
+    
+    await userCache.cacheUser(user, guildInfo);
+  } catch (error) {
+    // Silent fail - don't break command execution
+    console.error('User sync error:', error.message);
+  }
+}
+
 // Bot ready event
 client.once('ready', async () => {
   console.log(`🤖 Bot logged in as ${client.user.tag}!`);
 
-  // Initialize all MongoDB services
+  // ============================================================================
+  // PHASE 1: MONGODB BOOT ENFORCEMENT
+  // MongoDB connection is MANDATORY - system MUST exit if connection fails
+  // ============================================================================
+  console.log('🔐 MongoDB is REQUIRED. Initializing...');
+  
   try {
     await services.init();
-    console.log('💰 All services ready (MongoDB-backed)');
+    console.log('✅ MongoDB connection established (REQUIRED)');
+    console.log('💰 All services ready (MongoDB-ONLY mode)');
   } catch (error) {
-    console.error('❌ Failed to initialize services:', error.message);
-    console.error('⚠️ Bot will not function correctly without database!');
+    console.error('❌ FATAL: Failed to connect to MongoDB:', error.message);
+    console.error('❌ MongoDB is REQUIRED. Cannot operate without database.');
+    console.error('❌ Exiting process...');
+    process.exit(1);
+  }
+
+  // Verify MongoDB is actually connected
+  if (!services.MongoResolver.isReady()) {
+    console.error('❌ FATAL: MongoDB connection not ready after initialization');
+    console.error('❌ Exiting process...');
+    process.exit(1);
   }
 
   // Load commands
@@ -274,23 +310,9 @@ client.once('ready', async () => {
   }
   console.log(`📊 Cached ${client.guilds.cache.size} guilds`);
 
-  // Rebuild leaderboards from balance data for each guild
-  console.log('🔄 Rebuilding leaderboards from balance data...');
-  for (const [guildId, guild] of client.guilds.cache) {
-    try {
-      // Get member IDs (use cache to avoid API calls)
-      const memberIds = guild.members.cache.map(m => m.id);
-      if (memberIds.length > 0) {
-        await leaderboardCache.rebuildLeaderboard(guildId, memberIds);
-      }
-    } catch (err) {
-      console.error(`Failed to rebuild leaderboard for ${guild.name}:`, err.message);
-    }
-  }
-  console.log('✅ Leaderboards rebuilt');
-
-  // Leaderboard service is now MongoDB-backed
+  // Leaderboard service uses live MongoDB queries - no rebuild needed
   leaderboardCache.loadCache();
+  console.log('📊 Leaderboard service ready (live MongoDB queries)');
 
   // Start periodic cleanup for stale games
   gameManager.startPeriodicCleanup(userData, saveData);
@@ -441,8 +463,11 @@ client.on('messageCreate', async (message) => {
 
   const userId = message.author.id;
 
-  // Cache user data for web panel (non-blocking)
-  userCache.cacheUser(message.author, message.guild).catch(() => { });
+  // ============================================================================
+  // PHASE 5: USER SYNC ON EVERY INTERACTION
+  // Sync user profile to MongoDB for web panel username resolution
+  // ============================================================================
+  await syncUserToMongoDB(message.author, message.guild);
 
   // Initialize user data from MongoDB
   if (!userDataCache.has(userId)) {

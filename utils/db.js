@@ -1,6 +1,7 @@
 /**
- * MongoDB Database Connection Manager
- * Handles connection to MongoDB and provides connection state
+ * MongoDB Database Connection Manager (MongoDB-ONLY)
+ * 
+ * MongoDB is REQUIRED. No fallbacks to JSON or in-memory stores.
  */
 
 const mongoose = require('mongoose');
@@ -19,14 +20,15 @@ async function connect(mongoUri) {
   }
 
   if (!mongoUri) {
-    console.error('❌ MongoDB URI not provided');
-    return false;
+    console.error('❌ FATAL: MongoDB URI not provided');
+    throw new Error('MongoDB URI is REQUIRED');
   }
 
   try {
     await mongoose.connect(mongoUri, {
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
+      bufferCommands: false // Fail fast
     });
 
     isConnected = true;
@@ -43,9 +45,9 @@ async function connect(mongoUri) {
 
     return true;
   } catch (error) {
-    console.error('❌ Failed to connect to MongoDB:', error.message);
+    console.error('❌ FATAL: Failed to connect to MongoDB:', error.message);
     isConnected = false;
-    return false;
+    throw error;
   }
 }
 

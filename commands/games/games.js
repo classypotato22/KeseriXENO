@@ -581,7 +581,7 @@ module.exports = {
       return message.reply({ embeds: [russianEmbed] });
     }
 
-    // 🏆 Leaderboard command
+    // 🏆 Leaderboard command (MongoDB-ONLY)
     if (command === "!leaderboard" || command === "!lb") {
       const sub = args[1]?.toLowerCase() || "money";
 
@@ -602,7 +602,7 @@ module.exports = {
       }
 
       try {
-        // Fetch all guild members efficiently - builds a Map of member IDs for O(1) lookup
+        // Fetch guild members for filtering
         let guildMembers;
         try {
           guildMembers = await message.guild.members.fetch({ time: 30000 });
@@ -615,40 +615,18 @@ module.exports = {
           return message.reply("❌ No guild members found.");
         }
 
-        const memberIdSet = new Set(guildMembers.keys());
-        const leaderboard = [];
+        const memberIds = Array.from(guildMembers.keys());
 
-        // Only build leaderboard from members present in current guild
-        // This avoids scanning all stored users globally
-        for (const memberId of memberIdSet) {
-          const data = userData[memberId];
-
-          // Skip users with no data (most efficient check first)
-          if (!data) continue;
-
-          let value = 0;
-
-          if (category === "money") {
-            // Calculate total wealth (cash + bank)
-            const cash = typeof data.cash === 'number' ? data.cash : 0;
-            const bank = typeof data.bank === 'number' ? data.bank : 0;
-            const oldBalance = typeof data.balance === 'number' ? data.balance : 0; // For backwards compatibility
-            value = cash + bank + oldBalance;
-          } else if (data.wins && typeof data.wins === 'object') {
-            value = parseInt(data.wins[category]) || 0;
-          }
-
-          // Only include users with actual values (exclude zeros and negatives)
-          if (value > 0) {
-            leaderboard.push({ userId: memberId, value });
-          }
-        }
-
-        // Sort in descending order (highest values first)
-        leaderboard.sort((a, b) => b.value - a.value);
+        // Query MongoDB directly via leaderboard service
+        const leaderboard = await leaderboardCache.getLeaderboard(
+          message.guild.id,
+          category,
+          memberIds,
+          100
+        );
 
         // Check if leaderboard is empty
-        if (leaderboard.length === 0) {
+        if (!leaderboard || leaderboard.length === 0) {
           const noDataEmbed = new EmbedBuilder()
             .setTitle("📊 Leaderboard")
             .setColor("Gray")
@@ -669,7 +647,6 @@ module.exports = {
           russian: "🔫 Russian Roulette Wins",
         };
 
-        // Synchronous function - no need for async since guildMembers are already fetched
         function generateLeaderboardEmbed(page) {
           const startIndex = (page - 1) * usersPerPage;
           const endIndex = startIndex + usersPerPage;
@@ -677,16 +654,8 @@ module.exports = {
 
           let description = "";
 
-          // Build description efficiently with pre-cached members
           for (let i = 0; i < pageUsers.length; i++) {
-            const memberId = pageUsers[i].userId;
-            const member = guildMembers.get(memberId);
-
-            // Skip if member not found (shouldn't happen but handle gracefully)
-            if (!member) {
-              continue;
-            }
-
+            const entry = pageUsers[i];
             const globalRank = startIndex + i + 1;
             const rankEmoji =
               globalRank === 1
@@ -698,10 +667,14 @@ module.exports = {
                     : `${globalRank}.`;
             const label =
               category === "money"
-                ? `$${pageUsers[i].value.toLocaleString()}`
-                : `${pageUsers[i].value} win${pageUsers[i].value !== 1 ? 's' : ''}`;
+                ? `$${entry.value.toLocaleString()}`
+                : `${entry.value} win${entry.value !== 1 ? 's' : ''}`;
 
-            description += `${rankEmoji} <@${memberId}> — **${label}**\n`;
+            // Use Discord mention with fallback to username from MongoDB
+            const member = guildMembers.get(entry.discordId);
+            const displayName = member ? `<@${entry.discordId}>` : `**${entry.username || 'Unknown'}**`;
+            
+            description += `${rankEmoji} ${displayName} — **${label}**\n`;
           }
 
           const embed = new EmbedBuilder()

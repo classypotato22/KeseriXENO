@@ -1,8 +1,8 @@
 /**
- * MongoDB Database Connection Manager
+ * MongoDB Database Connection Manager (MongoDB-ONLY)
  * 
  * Handles connection pooling, reconnection logic, and graceful shutdown.
- * Uses mongoose for MongoDB Atlas connection.
+ * MongoDB is REQUIRED - no fallbacks.
  */
 
 const mongoose = require('mongoose');
@@ -13,6 +13,7 @@ let connectionPromise = null;
 
 /**
  * Connect to MongoDB Atlas
+ * MongoDB is REQUIRED - throws if connection fails
  * @returns {Promise<mongoose.Connection>}
  */
 async function connect() {
@@ -29,21 +30,20 @@ async function connect() {
     const uri = process.env.MONGODB_URI;
 
     if (!uri) {
-        console.error('❌ MONGODB_URI environment variable not set');
-        throw new Error('MongoDB connection string not configured');
+        console.error('❌ FATAL: MONGODB_URI environment variable not set');
+        throw new Error('MongoDB connection string not configured. MongoDB is REQUIRED.');
     }
 
     // Connection options optimized for production
     const options = {
         maxPoolSize: 10,
         minPoolSize: 2,
-        serverSelectionTimeoutMS: 5000,
+        serverSelectionTimeoutMS: 10000,
         socketTimeoutMS: 45000,
-        bufferCommands: false,
-        autoIndex: process.env.NODE_ENV !== 'production'
+        bufferCommands: false // Fail fast if not connected
     };
 
-    console.log('🔌 Connecting to MongoDB Atlas...');
+    console.log('🔌 Connecting to MongoDB (REQUIRED)...');
 
     connectionPromise = mongoose.connect(uri, options)
         .then((mongoose) => {
@@ -54,7 +54,7 @@ async function connect() {
         })
         .catch((error) => {
             connectionPromise = null;
-            console.error('❌ MongoDB connection error:', error.message);
+            console.error('❌ FATAL: MongoDB connection failed:', error.message);
             throw error;
         });
 

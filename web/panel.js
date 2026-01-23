@@ -1,11 +1,11 @@
 /**
- * Casino Bot Web Panel - Main Server
+ * Casino Bot Web Panel - Main Server (MongoDB-ONLY)
  * 
  * Production-grade web dashboard with:
  * - Discord OAuth2 authentication
  * - Real-time WebSocket updates
  * - Security-first architecture
- * - MongoDB persistence
+ * - MongoDB persistence (REQUIRED)
  */
 
 const express = require('express');
@@ -38,6 +38,8 @@ let botClient = null;
 
 /**
  * Initialize the web panel
+ * MongoDB connection is REQUIRED - panel will not start without it
+ * 
  * @param {Object} config - Configuration
  * @param {Object} config.client - Discord client
  * @param {number} config.port - Port number
@@ -46,14 +48,15 @@ async function init(config) {
   const port = config.port || parseInt(process.env.WEB_PANEL_PORT) || 3000;
   botClient = config.client;
 
-  console.log('🌐 Starting web panel...');
+  console.log('🌐 Starting web panel (MongoDB-ONLY mode)...');
 
-  // Connect to MongoDB
+  // Connect to MongoDB - THIS IS REQUIRED
   try {
     await db.connect();
+    console.log('✅ Web panel connected to MongoDB');
   } catch (error) {
-    console.error('❌ Failed to connect to MongoDB:', error.message);
-    console.log('⚠️ Web panel starting without database - some features disabled');
+    console.error('❌ FATAL: Web panel cannot start without MongoDB:', error.message);
+    throw new Error('MongoDB connection required for web panel');
   }
 
   // Create Express app
