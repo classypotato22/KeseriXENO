@@ -29,6 +29,9 @@ function Layout() {
                         <NavLink to="/leaderboard" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
                             Leaderboard
                         </NavLink>
+                        <NavLink to="/manage" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+                            Manage Server
+                        </NavLink>
                         {user?.isAdmin && (
                             <NavLink to="/admin" className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
                                 Admin

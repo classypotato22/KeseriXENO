@@ -125,6 +125,15 @@ function requireAuth(req, res, next) {
 }
 
 /**
+ * Optional authentication middleware
+ * Continues even if not authenticated
+ */
+function optionalAuth(req, res, next) {
+    // Just continue - user data will be in req.session.user if logged in
+    next();
+}
+
+/**
  * Admin check middleware
  */
 function requireAdmin(req, res, next) {
@@ -177,6 +186,7 @@ module.exports = {
     csrfProtection,
     ensureCsrfToken,
     requireAuth,
+    optionalAuth,
     requireAdmin,
     regenerateSession,
     destroySession

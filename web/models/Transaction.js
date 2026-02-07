@@ -15,7 +15,7 @@ const transactionSchema = new mongoose.Schema({
     },
     type: {
         type: String,
-        enum: ['bet', 'win', 'loss', 'transfer_in', 'transfer_out', 'daily', 'admin_add', 'admin_remove', 'deposit', 'withdraw'],
+        enum: ['bet', 'win', 'loss', 'transfer_in', 'transfer_out', 'daily', 'admin_add', 'admin_remove', 'deposit', 'withdraw', 'credit', 'debit'],
         required: true
     },
     amount: {

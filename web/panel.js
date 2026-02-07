@@ -26,6 +26,11 @@ const { generalLimiter } = require('./middleware/rateLimiter');
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/user');
 const adminRoutes = require('./routes/admin');
+const usersRoutes = require('./routes/users');
+const guildsRoutes = require('./routes/guilds');
+
+// Bot client accessor
+const botClientAccessor = require('./botClient');
 
 // WebSocket
 const socketManager = require('./sockets');
@@ -47,6 +52,9 @@ let botClient = null;
 async function init(config) {
   const port = config.port || parseInt(process.env.WEB_PANEL_PORT) || 3000;
   botClient = config.client;
+  
+  // Set the client in the accessor for routes to use
+  botClientAccessor.setClient(config.client);
 
   console.log('🌐 Starting web panel (MongoDB-ONLY mode)...');
 
@@ -87,17 +95,41 @@ async function init(config) {
   // API Routes
   app.use('/api/auth', authRoutes);
   app.use('/api/user', userRoutes);
+  app.use('/api/users', usersRoutes);
   app.use('/api', userRoutes); // Also mount at /api for /api/leaderboard
   app.use('/api/admin', adminRoutes);
+  app.use('/api/guilds', guildsRoutes);
 
-  // Health check (public)
-  app.get('/api/health', (req, res) => {
+  // Health check (public) - includes stats for homepage
+  app.get('/api/health', async (req, res) => {
+    // Get user count from database if available
+    let userCount = 0;
+    let gamesPlayed = 0;
+    
+    try {
+      const Balance = require('./models/Balance');
+      userCount = await Balance.countDocuments();
+      
+      // Estimate games played (could add actual tracking later)
+      const Transaction = require('./models/Transaction');
+      gamesPlayed = await Transaction.countDocuments({ type: { $in: ['game_win', 'game_loss'] } });
+    } catch (e) {
+      // Ignore errors, use defaults
+    }
+    
     res.json({
       status: 'ok',
       uptime: process.uptime(),
       database: db.getStatus().connected ? 'connected' : 'disconnected',
       websocket: socketManager.getOnlineCount(),
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      // Stats for homepage
+      servers: botClient?.guilds?.cache?.size || 0,
+      users: userCount || (botClient?.guilds?.cache?.reduce((acc, g) => acc + g.memberCount, 0) || 0),
+      gamesPlayed: gamesPlayed || 0,
+      // Bot info for invite link
+      botClientId: botClient?.user?.id || process.env.DISCORD_CLIENT_ID || null,
+      botName: botClient?.user?.username || 'Casino Bot'
     });
   });
 
@@ -155,6 +187,31 @@ async function init(config) {
 
   // Initialize WebSocket
   socketManager.init(server, sessionMiddleware);
+
+  // Connect UserResolver events to WebSocket for real-time user sync
+  try {
+    const userResolver = require('../services/UserResolver');
+    
+    // When bot updates a user, emit to all connected clients
+    userResolver.on('user:updated', (userData) => {
+      socketManager.emitUserUpdate(userData);
+    });
+
+    // When bulk users are updated
+    userResolver.on('users:bulk-updated', (data) => {
+      console.log(`[WebPanel] Bulk user update: ${data.count} users`);
+    });
+
+    // When users are missing (need bot sync)
+    userResolver.on('user:missing', (discordId) => {
+      console.log(`[WebPanel] Missing user requested: ${discordId}`);
+      // Could trigger bot fetch here if needed
+    });
+
+    console.log('✅ UserResolver events connected to WebSocket');
+  } catch (error) {
+    console.error('Failed to connect UserResolver events:', error.message);
+  }
 
   // Start server
   server.listen(port, () => {

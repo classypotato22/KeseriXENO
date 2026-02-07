@@ -19,10 +19,16 @@ const webPanel = require("./web/panel");
 // Import unified MongoDB-backed services
 const services = require("./services");
 const economy = services.economy;
+const economyManagement = services.economyManagement;
 const leaderboardCache = services.leaderboard; // MongoDB-backed
 const userCache = services.users;
+const userResolver = services.userResolver; // Production-grade user resolution
 const guildCache = services.guilds;
 const shopService = services.shop;
+
+// Import chat money handler and role income scheduler
+const chatMoneyHandler = require("./services/chatMoneyHandler");
+const roleIncomeScheduler = require("./services/roleIncomeScheduler");
 
 // Card emoji mapping for games
 const cardEmojiMap = {
@@ -255,6 +261,7 @@ async function updateGameLeaderboardForUser(userId, game, guilds) {
 /**
  * Sync user profile to MongoDB (PHASE 5 - User Sync)
  * Called on every user interaction to keep profiles up-to-date
+ * Uses production-grade UserResolver for bot → website sync
  */
 async function syncUserToMongoDB(user, guild = null) {
   if (!user || user.bot) return;
@@ -266,7 +273,8 @@ async function syncUserToMongoDB(user, guild = null) {
       isAdmin: false
     } : null;
     
-    await userCache.cacheUser(user, guildInfo);
+    // Use UserResolver (production-grade) for upsert
+    await userResolver.upsertUser(user, guildInfo);
   } catch (error) {
     // Silent fail - don't break command execution
     console.error('User sync error:', error.message);
@@ -301,6 +309,16 @@ client.once('ready', async () => {
     process.exit(1);
   }
 
+  // Initialize Game Management Core with Discord client
+  if (services.core?.initWithClient) {
+    try {
+      await services.core.initWithClient(client, economy);
+      console.log('🎮 Game Management Core initialized with client');
+    } catch (error) {
+      console.error('⚠️ Game Management Core initialization warning:', error.message);
+    }
+  }
+
   // Load commands
   loadCommands();
 
@@ -317,6 +335,10 @@ client.once('ready', async () => {
   // Start periodic cleanup for stale games
   gameManager.startPeriodicCleanup(userData, saveData);
   console.log('🎮 Game manager cleanup started');
+
+  // Start role income scheduler
+  roleIncomeScheduler.init(client);
+  console.log('💸 Role income scheduler started');
 
   // Start web panel (always enabled with MongoDB)
   if (process.env.WEB_PANEL_ENABLED === 'true') {
@@ -530,6 +552,11 @@ client.on('messageCreate', async (message) => {
   - \`!checkall\` – View all user data
   - \`!web\` – Web panel status
 
+  💰 **Economy Management (Admin)**
+  - \`!economy-help\` – View all economy management commands
+  - \`!economy-stats\` – View server economy statistics
+  - \`!economy-config\` – View current economy configuration
+
 💡 Use \`!help\` to show this message again`;
 
     return message.channel.send(helpMsg);
@@ -540,6 +567,7 @@ client.on('messageCreate', async (message) => {
     userData,
     saveData,
     economy, // MongoDB-backed economy
+    economyManagement, // Economy management service
     shopService, // MongoDB-backed shop
     userCache, // User caching service
     guildCache, // Guild caching service
@@ -557,6 +585,14 @@ client.on('messageCreate', async (message) => {
 
   // Try to execute command through modules
   let commandExecuted = false;
+
+  // Execute economy management commands (admin only)
+  if (!commandExecuted && client.commands.has('economy-management')) {
+    const ecoMgmtResult = await client.commands.get('economy-management').execute(message, args, client, commandContext);
+    if (ecoMgmtResult !== false) {
+      commandExecuted = true;
+    }
+  }
 
   // Execute admin commands
   if (client.commands.has('admin')) {
@@ -615,9 +651,26 @@ client.on('messageCreate', async (message) => {
     }
   }
 
+  // Execute game management commands
+  if (!commandExecuted && client.commands.has('gamemanagement')) {
+    const gmResult = await client.commands.get('gamemanagement').execute(message, args, client, commandContext);
+    if (gmResult !== false) {
+      commandExecuted = true;
+    }
+  }
   // Handle any remaining unprocessed commands
   if (!commandExecuted) {
     // Any additional command handling can go here
+  }
+
+  // Process chat money rewards (only if not a command)
+  if (!commandExecuted && !message.content.startsWith('!')) {
+    const chatMoneyResult = await chatMoneyHandler.processMessage(message);
+    // Silently award chat money without notification
+    if (chatMoneyResult.awarded && chatMoneyResult.amount > 0) {
+      // Optionally update leaderboard
+      await updateLeaderboardForUser(message.author.id, client.guilds.cache);
+    }
   }
 });
 
@@ -672,6 +725,9 @@ process.on('SIGINT', async () => {
 
   // Save any pending data
   await saveData();
+
+  // Stop role income scheduler
+  roleIncomeScheduler.shutdown();
 
   // Close web panel
   if (webPanel.isRunning()) {

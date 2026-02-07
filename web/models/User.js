@@ -70,6 +70,9 @@ const userSchema = new mongoose.Schema({
     guilds: [{
         id: String,
         name: String,
+        icon: String,
+        owner: Boolean,
+        permissions: String, // Discord permission bitfield as string
         isAdmin: Boolean
     }],
     createdAt: {

@@ -6,6 +6,7 @@
  * - Room management for user-specific updates
  * - Rate limiting
  * - Event handlers for live updates
+ * - User sync events for cache propagation
  */
 
 const { Server } = require('socket.io');
@@ -16,6 +17,9 @@ const socketRateLimiter = createSocketRateLimiter(50, 10000);
 
 // Track connected users
 const connectedUsers = new Map(); // discordId -> Set of socket IDs
+
+// User cache for website (short-lived, hydrated from events)
+const websiteUserCache = new Map();
 
 /**
  * Initialize Socket.IO server
@@ -65,6 +69,9 @@ function init(httpServer, sessionMiddleware) {
 
         // Join user-specific room
         socket.join(`user:${userId}`);
+        
+        // Auto-subscribe to user updates for live cache sync
+        socket.join('users');
 
         // Event: Subscribe to leaderboard updates
         socket.on('leaderboard:subscribe', () => {
@@ -77,6 +84,48 @@ function init(httpServer, sessionMiddleware) {
         // Event: Unsubscribe from leaderboard
         socket.on('leaderboard:unsubscribe', () => {
             socket.leave('leaderboard');
+        });
+
+        // Event: Request user resolution
+        socket.on('users:resolve', async (discordIds) => {
+            if (!socketRateLimiter.allow(socket.id)) {
+                return socket.emit('error', { message: 'Rate limited' });
+            }
+
+            if (!Array.isArray(discordIds) || discordIds.length === 0) {
+                return socket.emit('users:resolved', { users: [] });
+            }
+
+            // Limit to prevent abuse
+            const ids = discordIds.slice(0, 100);
+            
+            try {
+                const userResolver = require('../../services/UserResolver');
+                const resolved = await userResolver.resolveUsers(ids);
+                
+                socket.emit('users:resolved', {
+                    users: Array.from(resolved.values()),
+                    timestamp: Date.now()
+                });
+            } catch (error) {
+                console.error('[WS] User resolution error:', error);
+                socket.emit('error', { message: 'User resolution failed' });
+            }
+        });
+
+        // Event: Request single user
+        socket.on('user:get', async (discordId) => {
+            if (!socketRateLimiter.allow(socket.id)) {
+                return socket.emit('error', { message: 'Rate limited' });
+            }
+
+            try {
+                const userResolver = require('../../services/UserResolver');
+                const user = await userResolver.resolveUser(discordId);
+                socket.emit('user:data', user);
+            } catch (error) {
+                console.error('[WS] User get error:', error);
+            }
         });
 
         // Event: Request balance refresh
@@ -216,6 +265,148 @@ function getIO() {
     return io;
 }
 
+// ============================================================================
+// USER SYNC EVENTS (Bot → Website)
+// ============================================================================
+
+/**
+ * Emit user update to all connected clients
+ * Called when bot upserts a user
+ * @param {Object} userData - User data from UserResolver
+ */
+function emitUserUpdate(userData) {
+    if (!io || !userData) return;
+
+    // Update website cache
+    websiteUserCache.set(userData.discordId, {
+        ...userData,
+        cachedAt: Date.now()
+    });
+
+    // Broadcast to all clients subscribed to user updates
+    io.to('users').emit('user:update', {
+        discordId: userData.discordId,
+        username: userData.username,
+        displayName: userData.displayName || userData.username,
+        avatar: userData.avatar,
+        avatarUrl: getAvatarUrl(userData),
+        updatedAt: userData.updatedAt || Date.now()
+    });
+}
+
+/**
+ * Emit bulk user updates
+ * @param {Array} users - Array of user data
+ */
+function emitBulkUserUpdate(users) {
+    if (!io || !users || users.length === 0) return;
+
+    // Update website cache
+    for (const user of users) {
+        websiteUserCache.set(user.discordId, {
+            ...user,
+            cachedAt: Date.now()
+        });
+    }
+
+    // Broadcast to all clients
+    io.to('users').emit('users:bulk-update', {
+        users: users.map(u => ({
+            discordId: u.discordId,
+            username: u.username,
+            displayName: u.displayName || u.username,
+            avatar: u.avatar,
+            avatarUrl: getAvatarUrl(u)
+        })),
+        timestamp: Date.now()
+    });
+}
+
+/**
+ * Get user from website cache
+ * @param {string} discordId 
+ * @returns {Object|null}
+ */
+function getCachedUser(discordId) {
+    const cached = websiteUserCache.get(discordId);
+    if (!cached) return null;
+
+    // Cache valid for 10 minutes
+    if (Date.now() - cached.cachedAt > 10 * 60 * 1000) {
+        websiteUserCache.delete(discordId);
+        return null;
+    }
+
+    return cached;
+}
+
+/**
+ * Get multiple users from website cache
+ * @param {string[]} discordIds 
+ * @returns {Map<string, Object>}
+ */
+function getCachedUsers(discordIds) {
+    const result = new Map();
+    const now = Date.now();
+    const TTL = 10 * 60 * 1000;
+
+    for (const id of discordIds) {
+        const cached = websiteUserCache.get(id);
+        if (cached && (now - cached.cachedAt < TTL)) {
+            result.set(id, cached);
+        }
+    }
+
+    return result;
+}
+
+/**
+ * Hydrate website cache from database
+ * Called on dashboard load
+ * @param {Array} users - Users from database
+ */
+function hydrateUserCache(users) {
+    const now = Date.now();
+    for (const user of users) {
+        websiteUserCache.set(user.discordId, {
+            ...user,
+            cachedAt: now
+        });
+    }
+}
+
+/**
+ * Get avatar URL for user
+ * @param {Object} user 
+ * @returns {string}
+ */
+function getAvatarUrl(user) {
+    if (!user || !user.avatar) {
+        const index = Number(BigInt(user?.discordId || '0') % 5n);
+        return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
+    }
+    const ext = user.avatar.startsWith('a_') ? 'gif' : 'png';
+    return `https://cdn.discordapp.com/avatars/${user.discordId}/${user.avatar}.${ext}?size=128`;
+}
+
+/**
+ * Get website cache stats
+ * @returns {Object}
+ */
+function getUserCacheStats() {
+    return {
+        size: websiteUserCache.size,
+        entries: Array.from(websiteUserCache.keys())
+    };
+}
+
+/**
+ * Clear website user cache
+ */
+function clearUserCache() {
+    websiteUserCache.clear();
+}
+
 module.exports = {
     init,
     emitBalanceUpdate,
@@ -224,5 +415,13 @@ module.exports = {
     emitAnnouncement,
     getOnlineCount,
     isUserOnline,
-    getIO
+    getIO,
+    // User sync exports
+    emitUserUpdate,
+    emitBulkUserUpdate,
+    getCachedUser,
+    getCachedUsers,
+    hydrateUserCache,
+    getUserCacheStats,
+    clearUserCache
 };

@@ -110,15 +110,17 @@ router.get(
             );
 
             // Data is already enriched with usernames from MongoDB
+            // GUARANTEE: Never returns "Unknown" - UserResolver handles all resolution
             res.json({
                 type,
                 count: leaderboard.length,
                 leaderboard: leaderboard.map(entry => ({
                     rank: entry.rank,
                     discordId: entry.discordId,
-                    username: entry.username || 'Unknown',
-                    displayName: entry.displayName || entry.username || 'Unknown',
+                    username: entry.username || `User #${entry.discordId?.slice(-4) || '0000'}`,
+                    displayName: entry.displayName || entry.username || `User #${entry.discordId?.slice(-4) || '0000'}`,
                     avatar: entry.avatar || null,
+                    avatarUrl: entry.avatarUrl || null,
                     cash: entry.cash,
                     bank: entry.bank,
                     total: entry.total || (entry.cash + entry.bank)
@@ -134,6 +136,7 @@ router.get(
 /**
  * GET /api/user/profile/:discordId
  * Get public profile of any user
+ * GUARANTEE: Never returns "Unknown" - uses UserResolver
  */
 router.get('/profile/:discordId', async (req, res) => {
     try {
@@ -144,17 +147,22 @@ router.get('/profile/:discordId', async (req, res) => {
             return res.status(400).json({ error: 'Invalid Discord ID' });
         }
 
-        const user = await User.findOne({ discordId });
+        const userResolver = require('../../services/UserResolver');
         const balance = await Balance.findOne({ discordId });
 
         if (!balance) {
             return res.status(404).json({ error: 'User not found' });
         }
 
+        // Use UserResolver for username (never returns "Unknown")
+        const user = await userResolver.resolveUser(discordId);
+
         res.json({
             discordId,
-            username: user?.username || 'Unknown',
-            avatar: user?.avatar || null,
+            username: user.username,
+            displayName: user.displayName,
+            avatar: user.avatar || null,
+            avatarUrl: user.avatarUrl,
             stats: balance.getStats()
         });
     } catch (error) {

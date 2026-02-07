@@ -61,6 +61,7 @@ export function useSocket() {
     return {
         connected,
         balance,
+        socket: socketRef.current,
         subscribeToLeaderboard,
         unsubscribeFromLeaderboard,
         refreshBalance

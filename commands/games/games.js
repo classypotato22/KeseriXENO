@@ -11,7 +11,7 @@ module.exports = {
   description: 'Casino game commands',
   category: 'games',
 
-  async execute(message, args, client, { userData, saveData, blackjack, slotmachine, roulette, russian, doubleornothing, cardEmojiMap, updateLeaderboardForUser, updateGameLeaderboardForUser }) {
+  async execute(message, args, client, { userData, saveData, economy, blackjack, slotmachine, roulette, russian, doubleornothing, cardEmojiMap, updateLeaderboardForUser, updateGameLeaderboardForUser }) {
     // Guard against empty args
     if (!args || args.length === 0) {
       return false;
@@ -76,19 +76,22 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalance = await economy.getBalance(userId);
+      if (userBalance.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalance.cash.toLocaleString()}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      // Deduct bet from cash balance
-      userData[userId].cash -= betAmount;
-      saveData();
+      // Deduct bet from cash balance using MongoDB
+      await economy.deductCash(userId, betAmount, 'blackjack_bet');
+      // Update cache for consistency
+      if (userData[userId]) userData[userId].cash = userBalance.cash - betAmount;
 
       const result = blackjack.start(userId, betAmount);
 
@@ -186,11 +189,16 @@ module.exports = {
 
           if (gameResult.result === "win") {
             const winAmount = betAmount * 2;
-            userData[userId].cash += winAmount;
+            // Add winnings using MongoDB
+            await economy.addCash(userId, winAmount, 'blackjack_win');
+            const updatedBalance = await economy.getBalance(userId);
+            if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
             // Track wins
-            if (!userData[userId].wins) userData[userId].wins = {};
-            userData[userId].wins.blackjack = (userData[userId].wins.blackjack || 0) + 1;
+            if (userData[userId]) {
+              if (!userData[userId].wins) userData[userId].wins = {};
+              userData[userId].wins.blackjack = (userData[userId].wins.blackjack || 0) + 1;
+            }
 
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -199,7 +207,7 @@ module.exports = {
             const winEmbed = new EmbedBuilder()
               .setTitle("🎉 You Won!")
               .setDescription(
-                `Yaay! <@${userId}> won!\n**Amount Won:** $${winAmount} 🟢\n**Cash Balance:** $${userData[userId].cash}\n\n**Dealer's Hand:** ${dealerHand}`,
+                `Yaay! <@${userId}> won!\n**Amount Won:** $${winAmount.toLocaleString()} 🟢\n**Cash Balance:** $${updatedBalance.cash.toLocaleString()}\n\n**Dealer's Hand:** ${dealerHand}`,
               )
               .setColor("Green");
 
@@ -207,10 +215,11 @@ module.exports = {
             await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
             saveData();
           } else if (gameResult.result === "lose") {
+            const currentBalance = await economy.getBalance(userId);
             const loseEmbed = new EmbedBuilder()
               .setTitle("😞 You Lost!")
               .setDescription(
-                `Better luck next time! <@${userId}>\n**Amount Lost:** $${betAmount} 🔴\n**Cash Balance:** $${userData[userId].cash}\n\n**Dealer's Hand:** ${dealerHand}`,
+                `Better luck next time! <@${userId}>\n**Amount Lost:** $${betAmount.toLocaleString()} 🔴\n**Cash Balance:** $${currentBalance.cash.toLocaleString()}\n\n**Dealer's Hand:** ${dealerHand}`,
               )
               .setColor("Red");
 
@@ -222,7 +231,10 @@ module.exports = {
 
             saveData();
           } else if (gameResult.result === "tie") {
-            userData[userId].cash += betAmount;
+            // Refund bet using MongoDB
+            await economy.addCash(userId, betAmount, 'blackjack_tie');
+            const updatedBalance = await economy.getBalance(userId);
+            if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
             // Update leaderboard cache
             await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -230,7 +242,7 @@ module.exports = {
             const tieEmbed = new EmbedBuilder()
               .setTitle("🤝 It's a Tie!")
               .setDescription(
-                `It's a tie! <@${userId}>\n**Bet Returned:** $${betAmount}\n**Cash Balance:** $${userData[userId].cash}\n\n**Dealer's Hand:** ${dealerHand}`,
+                `It's a tie! <@${userId}>\n**Bet Returned:** $${betAmount.toLocaleString()}\n**Cash Balance:** $${updatedBalance.cash.toLocaleString()}\n\n**Dealer's Hand:** ${dealerHand}`,
               )
               .setColor("Yellow");
 
@@ -244,14 +256,14 @@ module.exports = {
         }
       });
 
-      collector.on("end", (collected) => {
+      collector.on("end", async (collected) => {
         // Always clean up game manager lock
         gameManager.endGame(userId, false);
 
         // Only show timeout message if game didn't end normally
         if (!gameEnded && collected.size === 0) {
-          userData[userId].cash += betAmount;
-          saveData();
+          await economy.addCash(userId, betAmount, 'blackjack_timeout');
+          if (userData[userId]) userData[userId].cash += betAmount;
           gameMsg.edit({ content: "⌛ Blackjack game timed out! Bet refunded.", embeds: [] })
             .then(() => gameMsg.reactions.removeAll().catch(() => { }))
             .catch(() => { });
@@ -281,11 +293,13 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceSM = await economy.getBalance(userId);
+      if (userBalanceSM.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceSM.cash.toLocaleString()}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -370,20 +384,22 @@ module.exports = {
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      // Check balance
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceRL = await economy.getBalance(userId);
+      if (userBalanceRL.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceRL.cash.toLocaleString()}`
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      // Deduct bet
-      userData[userId].cash -= betAmount;
-      saveData();
+      // Deduct bet using MongoDB
+      await economy.deductCash(userId, betAmount, 'roulette_bet');
+      // Update cache for consistency
+      if (userData[userId]) userData[userId].cash = userBalanceRL.cash - betAmount;
 
       // Update leaderboard cache for bet deduction
       await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -396,10 +412,18 @@ module.exports = {
       if (!gameState) {
         isFirstBet = true;
 
-        // Create initial message FIRST
-        gameMsg = await message.reply({
-          content: `🎰 **Roulette Classic**\n**Time left:** 30s\n\n**Bets:**\n<@${userId}> → ${betAmount} on ${roulette.formatBetDisplay(betType)}`
-        });
+        // Create initial embed message
+        const rouletteEmbed = new EmbedBuilder()
+          .setTitle("🎰 Roulette Classic")
+          .setDescription(
+            `⏱️ **Time left:** 30s\n\n` +
+            `**Current Bets:**\n` +
+            `<@${userId}> → $${betAmount.toLocaleString()} on ${roulette.formatBetDisplay(betType)}`
+          )
+          .setColor(0xFFD700)
+          .setFooter({ text: "Place your bets! The wheel spins in 30 seconds." });
+
+        gameMsg = await message.reply({ embeds: [rouletteEmbed] });
 
         // Start the round with message ID BEFORE placing bet
         roulette.startRound(message.channel.id, gameMsg.id);
@@ -408,8 +432,8 @@ module.exports = {
         // Now place bet (after round is started)
         const betResult = roulette.placeBet(userId, betType, betAmount);
         if (!betResult.success) {
-          userData[userId].cash += betAmount;
-          saveData();
+          await economy.addCash(userId, betAmount, 'roulette_refund');
+          if (userData[userId]) userData[userId].cash += betAmount;
           return;
         }
 
@@ -425,34 +449,64 @@ module.exports = {
 
           try {
             const editMsg = await message.channel.messages.fetch(gameMsg.id);
+            
+            // Determine result color for embed
+            let embedColor = 0x00FF00; // Green for green number
+            if (color === 'red') embedColor = 0xFF0000;
+            else if (color === 'black') embedColor = 0x000000;
+            
             if (!results || results.size === 0) {
-              await editMsg.edit({
-                content: `🎰 **Roulette Classic — RESULT**\n\n**Number:** ${resultDisplay}\n\n**No winners this round**`
-              });
+              const noWinnersEmbed = new EmbedBuilder()
+                .setTitle("🎰 Roulette Classic — RESULT")
+                .setDescription(
+                  `\n**Result:** ${resultDisplay}\n\n` +
+                  `💫 No winners this round!`
+                )
+                .setColor(embedColor)
+                .setTimestamp();
+              await editMsg.edit({ embeds: [noWinnersEmbed] });
             } else {
               let winnersText = '';
+              let totalPayout = 0;
               for (const [playerId, playerData] of results) {
                 if (playerData.netProfit > 0) {
-                  userData[playerId].cash += playerData.totalWin;
-                  if (!userData[playerId].wins) userData[playerId].wins = {};
-                  userData[playerId].wins.roulette = (userData[playerId].wins.roulette || 0) + 1;
+                  await economy.addCash(playerId, playerData.totalWin, 'roulette_win');
+                  if (userData[playerId]) {
+                    userData[playerId].cash += playerData.totalWin;
+                    if (!userData[playerId].wins) userData[playerId].wins = {};
+                    userData[playerId].wins.roulette = (userData[playerId].wins.roulette || 0) + 1;
+                  }
 
                   // Update leaderboard cache for winner
                   await updateLeaderboardForUser(playerId, client.guilds.cache);
                   await updateGameLeaderboardForUser(playerId, 'roulette', client.guilds.cache);
 
-                  winnersText += `\n<@${playerId}> → +$${playerData.netProfit}`;
+                  winnersText += `<@${playerId}> → +$${playerData.netProfit.toLocaleString()}\n`;
+                  totalPayout += playerData.netProfit;
                 }
               }
 
               if (winnersText) {
-                await editMsg.edit({
-                  content: `🎰 **Roulette Classic — RESULT**\n\n**Number:** ${resultDisplay}\n\n**Winners:**${winnersText}`
-                });
+                const winnersEmbed = new EmbedBuilder()
+                  .setTitle("🎰 Roulette Classic — RESULT")
+                  .setDescription(
+                    `\n**Result:** ${resultDisplay}\n\n` +
+                    `🎉 **Winners:**\n${winnersText}`
+                  )
+                  .setColor(embedColor)
+                  .setFooter({ text: `Total payout: $${totalPayout.toLocaleString()}` })
+                  .setTimestamp();
+                await editMsg.edit({ embeds: [winnersEmbed] });
               } else {
-                await editMsg.edit({
-                  content: `🎰 **Roulette Classic — RESULT**\n\n**Number:** ${resultDisplay}\n\n**No winners this round**`
-                });
+                const noWinnersEmbed = new EmbedBuilder()
+                  .setTitle("🎰 Roulette Classic — RESULT")
+                  .setDescription(
+                    `\n**Result:** ${resultDisplay}\n\n` +
+                    `💫 No winners this round!`
+                  )
+                  .setColor(embedColor)
+                  .setTimestamp();
+                await editMsg.edit({ embeds: [noWinnersEmbed] });
               }
             }
 
@@ -469,9 +523,9 @@ module.exports = {
       if (gameState) {
         const elapsedSeconds = Math.floor((Date.now() - gameState.startTime) / 1000);
         if (elapsedSeconds >= 30) {
-          // Timer expired, refund
-          userData[userId].cash += betAmount;
-          saveData();
+          // Timer expired, refund using MongoDB
+          await economy.addCash(userId, betAmount, 'roulette_refund');
+          if (userData[userId]) userData[userId].cash += betAmount;
 
           // Update leaderboard cache for refund
           await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -482,8 +536,8 @@ module.exports = {
         // Place bet
         const betResult = roulette.placeBet(userId, betType, betAmount);
         if (!betResult.success) {
-          userData[userId].cash += betAmount;
-          saveData();
+          await economy.addCash(userId, betAmount, 'roulette_refund');
+          if (userData[userId]) userData[userId].cash += betAmount;
 
           // Update leaderboard cache for refund
           await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -491,7 +545,7 @@ module.exports = {
           return;
         }
 
-        // Update message
+        // Update message with embed
         try {
           const msgId = roulette.getMessageId();
           if (msgId) {
@@ -499,9 +553,16 @@ module.exports = {
             const timeLeft = 30 - elapsedSeconds;
             const betsDisplay = roulette.formatBetsDisplay();
 
-            await editMsg.edit({
-              content: `🎰 **Roulette Classic**\n**Time left:** ${timeLeft}s\n\n**Bets:**\n${betsDisplay}`
-            });
+            const updatedEmbed = new EmbedBuilder()
+              .setTitle("🎰 Roulette Classic")
+              .setDescription(
+                `⏱️ **Time left:** ${timeLeft}s\n\n` +
+                `**Current Bets:**\n${betsDisplay}`
+              )
+              .setColor(0xFFD700)
+              .setFooter({ text: "Place your bets! The wheel spins soon." });
+
+            await editMsg.edit({ embeds: [updatedEmbed] });
           }
         } catch (err) {
           console.error('Failed to update roulette message:', err);
@@ -525,11 +586,13 @@ module.exports = {
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceRR = await economy.getBalance(userId);
+      if (userBalanceRR.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceRR.cash.toLocaleString()}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -542,8 +605,9 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      userData[userId].cash -= betAmount;
-      saveData();
+      // Deduct bet using MongoDB
+      await economy.deductCash(userId, betAmount, 'russian_bet');
+      if (userData[userId]) userData[userId].cash = userBalanceRR.cash - betAmount;
 
       // Update leaderboard cache for bet deduction
       await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -552,17 +616,24 @@ module.exports = {
 
       let resultColor = "Red";
       let resultTitle = "💀 BANG!";
-      let resultMessage = `**Amount Lost:** $${betAmount} 🔴`;
+      let resultMessage = `**Amount Lost:** $${betAmount.toLocaleString()} 🔴`;
+      let finalBalance = userBalanceRR.cash - betAmount;
 
       if (result.won) {
-        userData[userId].cash += result.winnings;
+        // Add winnings using MongoDB
+        await economy.addCash(userId, result.winnings, 'russian_win');
+        finalBalance = userBalanceRR.cash - betAmount + result.winnings;
+        if (userData[userId]) userData[userId].cash = finalBalance;
+        
         resultColor = "Green";
         resultTitle = "🍀 You Survived!";
-        resultMessage = `**Amount Won:** $${result.winnings} 🟢`;
+        resultMessage = `**Amount Won:** $${result.winnings.toLocaleString()} 🟢`;
 
         // Track wins
-        if (!userData[userId].wins) userData[userId].wins = {};
-        userData[userId].wins.russian = (userData[userId].wins.russian || 0) + 1;
+        if (userData[userId]) {
+          if (!userData[userId].wins) userData[userId].wins = {};
+          userData[userId].wins.russian = (userData[userId].wins.russian || 0) + 1;
+        }
 
         // Update leaderboard cache
         await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -573,7 +644,7 @@ module.exports = {
         .setTitle("🔫 Russian Roulette")
         .setDescription(
           `${result.message}\n\n` +
-          `${resultTitle}\n${resultMessage}\n**Cash Balance:** $${userData[userId].cash}`,
+          `${resultTitle}\n${resultMessage}\n**Cash Balance:** $${finalBalance.toLocaleString()}`,
         )
         .setColor(resultColor);
 
@@ -777,11 +848,13 @@ module.exports = {
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceDN = await economy.getBalance(userId);
+      if (userBalanceDN.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`,
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceDN.cash.toLocaleString()}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -799,14 +872,17 @@ module.exports = {
           betAmount,
           message,
           userData,
-          saveData
+          saveData,
+          economy
         });
 
         // Update leaderboard if user won
         if (result.outcome === 'win') {
           // Track wins
-          if (!userData[userId].wins) userData[userId].wins = {};
-          userData[userId].wins.doubleornothing = (userData[userId].wins.doubleornothing || 0) + 1;
+          if (userData[userId]) {
+            if (!userData[userId].wins) userData[userId].wins = {};
+            userData[userId].wins.doubleornothing = (userData[userId].wins.doubleornothing || 0) + 1;
+          }
 
           // Update leaderboard cache
           await updateLeaderboardForUser(userId, client.guilds.cache);
@@ -818,14 +894,14 @@ module.exports = {
       } catch (error) {
         console.error("Double or Nothing error:", error);
 
-        // Refund the bet if game encounters an error
-        userData[userId].cash += betAmount;
-        saveData();
+        // Refund the bet if game encounters an error using MongoDB
+        await economy.addCash(userId, betAmount, 'doubleornothing_error_refund');
+        if (userData[userId]) userData[userId].cash += betAmount;
 
         const errorEmbed = new EmbedBuilder()
           .setTitle("❌ Game Error")
           .setDescription(
-            `An error occurred during the game: ${error.message}\n\n**Bet refunded:** $${betAmount}`,
+            `An error occurred during the game: ${error.message}\n\n**Bet refunded:** $${betAmount.toLocaleString()}`,
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -858,11 +934,13 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceDice = await economy.getBalance(userId);
+      if (userBalanceDice.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceDice.cash.toLocaleString()}`
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -922,11 +1000,13 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceSpin = await economy.getBalance(userId);
+      if (userBalanceSpin.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
           .setDescription(
-            `You don't have enough cash for this bet.\n**Your Cash:** $${userData[userId].cash}`
+            `You don't have enough cash for this bet.\n**Your Cash:** $${userBalanceSpin.cash.toLocaleString()}`
           )
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
@@ -989,17 +1069,19 @@ module.exports = {
         return message.reply(`❌ Mine count must be between ${mines.MIN_MINES} and ${mines.MAX_MINES}!`);
       }
 
-      if (userData[userId].cash < betAmount) {
+      // Get balance from MongoDB
+      const userBalanceMines = await economy.getBalance(userId);
+      if (userBalanceMines.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
-          .setDescription(`You don't have enough cash.\n**Your Cash:** $${userData[userId].cash}`)
+          .setDescription(`You don't have enough cash.\n**Your Cash:** $${userBalanceMines.cash.toLocaleString()}`)
           .setColor("Red");
         return message.reply({ embeds: [errorEmbed] });
       }
 
-      // Deduct bet
-      userData[userId].cash -= betAmount;
-      saveData();
+      // Deduct bet using MongoDB
+      await economy.deductCash(userId, betAmount, 'mines_bet');
+      if (userData[userId]) userData[userId].cash = userBalanceMines.cash - betAmount;
 
       // Create game
       const game = mines.createGame(userId, betAmount, mineCount);
@@ -1045,18 +1127,20 @@ module.exports = {
           const result = mines.cashOut(userId);
 
           if (result.success) {
-            userData[userId].cash += result.winAmount;
-            saveData();
+            // Add winnings using MongoDB
+            await economy.addCash(userId, result.winAmount, 'mines_cashout');
+            const updatedBalance = await economy.getBalance(userId);
+            if (userData[userId]) userData[userId].cash = updatedBalance.cash;
             await updateLeaderboardForUser(userId, client.guilds.cache);
 
             const winEmbed = new EmbedBuilder()
               .setTitle('💰 Cashed Out!')
               .setDescription(
-                `**You won:** $${result.winAmount} (${result.multiplier.toFixed(2)}x)\n\n` +
+                `**You won:** $${result.winAmount.toLocaleString()} (${result.multiplier.toFixed(2)}x)\n\n` +
                 mines.formatGrid(game, true)
               )
               .setColor('#00FF00')
-              .addFields({ name: 'New Balance', value: `$${userData[userId].cash}`, inline: true });
+              .addFields({ name: 'New Balance', value: `$${updatedBalance.cash.toLocaleString()}`, inline: true });
 
             await gameMsg.edit({ embeds: [winEmbed] });
             collector.stop('cashout');
@@ -1073,28 +1157,30 @@ module.exports = {
 
         if (result.hitMine) {
           // Lost!
+          const currentBalance = await economy.getBalance(userId);
           const loseEmbed = new EmbedBuilder()
             .setTitle('💥 BOOM! You hit a mine!')
             .setDescription(
-              `**Lost:** $${betAmount}\n\n` +
+              `**Lost:** $${betAmount.toLocaleString()}\n\n` +
               mines.formatGrid(game, true)
             )
             .setColor('#FF0000')
-            .addFields({ name: 'Balance', value: `$${userData[userId].cash}`, inline: true });
+            .addFields({ name: 'Balance', value: `$${currentBalance.cash.toLocaleString()}`, inline: true });
 
           await gameMsg.edit({ embeds: [loseEmbed] });
           collector.stop('mine');
         } else if (result.maxWin) {
           // All safe tiles revealed - max win!
           const winAmount = Math.floor(betAmount * result.multiplier);
-          userData[userId].cash += winAmount;
-          saveData();
+          await economy.addCash(userId, winAmount, 'mines_maxwin');
+          const updatedBalance = await economy.getBalance(userId);
+          if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
           const winEmbed = new EmbedBuilder()
             .setTitle('🏆 PERFECT CLEAR!')
             .setDescription(
               `**You found ALL safe tiles!**\n` +
-              `**Won:** $${winAmount} (${result.multiplier.toFixed(2)}x)\n\n` +
+              `**Won:** $${winAmount.toLocaleString()} (${result.multiplier.toFixed(2)}x)\n\n` +
               mines.formatGrid(game)
             )
             .setColor('#FFD700');
@@ -1107,8 +1193,8 @@ module.exports = {
           const updateEmbed = new EmbedBuilder()
             .setTitle('💣 Mines')
             .setDescription(
-              `**Bet:** $${betAmount} | **Mines:** ${mineCount}\n` +
-              `**Multiplier:** ${result.multiplier.toFixed(2)}x | **Potential:** $${potential}\n\n` +
+              `**Bet:** $${betAmount.toLocaleString()} | **Mines:** ${mineCount}\n` +
+              `**Multiplier:** ${result.multiplier.toFixed(2)}x | **Potential:** $${potential.toLocaleString()}\n\n` +
               mines.formatGrid(game) + '\n' +
               'Type coordinates to reveal or `cashout` to collect'
             )
@@ -1118,7 +1204,7 @@ module.exports = {
         }
       });
 
-      collector.on('end', (collected, reason) => {
+      collector.on('end', async (collected, reason) => {
         gameManager.endGame(userId, false);
         mines.endGame(userId);
 
@@ -1127,15 +1213,16 @@ module.exports = {
           const game = mines.getGame(userId);
           if (game && game.revealed.size > 0) {
             const winAmount = Math.floor(betAmount * game.multiplier);
-            userData[userId].cash += winAmount;
-            saveData();
+            await economy.addCash(userId, winAmount, 'mines_timeout_cashout');
+            if (userData[userId]) userData[userId].cash += winAmount;
 
             gameMsg.edit({
-              content: `⏰ Time's up! Auto-cashed out $${winAmount}`,
+              content: `⏰ Time's up! Auto-cashed out $${winAmount.toLocaleString()}`,
               embeds: []
             }).catch(() => { });
           } else {
-            userData[userId].cash += betAmount;
+            await economy.addCash(userId, betAmount, 'mines_timeout_refund');
+            if (userData[userId]) userData[userId].cash += betAmount;
             saveData();
             gameMsg.edit({
               content: '⏰ Time expired! Bet refunded.',
@@ -1159,9 +1246,9 @@ module.exports = {
       if (args[1].toLowerCase() === 'cancel') {
         const result = duel.cancelChallenge(userId);
         if (result.success) {
-          // Refund bet
-          userData[userId].cash += result.challenge.betAmount;
-          saveData();
+          // Refund bet using MongoDB
+          await economy.addCash(userId, result.challenge.betAmount, 'duel_cancel_refund');
+          if (userData[userId]) userData[userId].cash += result.challenge.betAmount;
           return message.reply('❌ Duel cancelled! Your bet has been refunded.');
         }
         return message.reply('❌ No active challenge to cancel!');
@@ -1186,16 +1273,15 @@ module.exports = {
         return message.reply(blockedMsg || "❌ You already have an active game!");
       }
 
-      // Check challenger balance
-      if (userData[userId].cash < betAmount) {
-        return message.reply(`❌ You don't have enough cash! You have $${userData[userId].cash}`);
+      // Get challenger balance from MongoDB
+      const userBalanceDuel = await economy.getBalance(userId);
+      if (userBalanceDuel.cash < betAmount) {
+        return message.reply(`❌ You don't have enough cash! You have $${userBalanceDuel.cash.toLocaleString()}`);
       }
 
-      // Check target exists and has balance
-      if (!userData[targetId]) {
-        userData[targetId] = { cash: 1000, bank: 0 };
-      }
-      if (userData[targetId].cash < betAmount) {
+      // Get target balance from MongoDB
+      const targetBalanceDuel = await economy.getBalance(targetId);
+      if (targetBalanceDuel.cash < betAmount) {
         return message.reply(`❌ <@${targetId}> doesn't have enough cash for this duel!`);
       }
 
@@ -1205,9 +1291,9 @@ module.exports = {
         return message.reply(`❌ ${result.error}`);
       }
 
-      // Deduct challenger's bet
-      userData[userId].cash -= betAmount;
-      saveData();
+      // Deduct challenger's bet using MongoDB
+      await economy.deductCash(userId, betAmount, 'duel_bet');
+      if (userData[userId]) userData[userId].cash = userBalanceDuel.cash - betAmount;
 
       // Register with game manager
       gameManager.registerGame(userId, {
@@ -1254,9 +1340,9 @@ module.exports = {
             return;
           }
 
-          // Deduct target's bet
-          userData[targetId].cash -= betAmount;
-          saveData();
+          // Deduct target's bet using MongoDB
+          await economy.deductCash(targetId, betAmount, 'duel_accept');
+          if (userData[targetId]) userData[targetId].cash -= betAmount;
 
           // Animate and execute duel
           const animations = duel.getAnimations();
@@ -1269,9 +1355,9 @@ module.exports = {
           const duelResult = duel.executeDuel(result.challenge);
           duelResult.challengerId = userId;
 
-          // Award winner
-          userData[duelResult.winnerId].cash += duelResult.winAmount;
-          saveData();
+          // Award winner using MongoDB
+          await economy.addCash(duelResult.winnerId, duelResult.winAmount, 'duel_win');
+          if (userData[duelResult.winnerId]) userData[duelResult.winnerId].cash += duelResult.winAmount;
           await updateLeaderboardForUser(duelResult.winnerId, client.guilds.cache);
 
           // Show result
@@ -1288,9 +1374,9 @@ module.exports = {
           // Decline duel
           duel.declineChallenge(targetId);
 
-          // Refund challenger
-          userData[userId].cash += betAmount;
-          saveData();
+          // Refund challenger using MongoDB
+          await economy.addCash(userId, betAmount, 'duel_decline_refund');
+          if (userData[userId]) userData[userId].cash += betAmount;
 
           await challengeMsg.edit({
             content: `❌ <@${targetId}> declined the duel! Bet refunded.`,
@@ -1303,11 +1389,11 @@ module.exports = {
         duel.endChallenge(userId);
       });
 
-      reactionCollector.on('end', (collected, reason) => {
+      reactionCollector.on('end', async (collected, reason) => {
         if (reason === 'time' && collected.size === 0) {
-          // Timeout - refund challenger
-          userData[userId].cash += betAmount;
-          saveData();
+          // Timeout - refund challenger using MongoDB
+          await economy.addCash(userId, betAmount, 'duel_timeout_refund');
+          if (userData[userId]) userData[userId].cash += betAmount;
 
           challengeMsg.edit({
             content: `⏰ Duel expired! <@${targetId}> didn't respond. Bet refunded.`,
@@ -1343,7 +1429,9 @@ module.exports = {
 
         const buyIn = parseInt(args[2]) || poker.DEFAULT_BUY_IN;
 
-        if (userData[userId].cash < buyIn) {
+        // Get balance from MongoDB
+        const userBalancePoker = await economy.getBalance(userId);
+        if (userBalancePoker.cash < buyIn) {
           return message.reply(`❌ You need at least $${buyIn} to create a table!`);
         }
 
@@ -1352,9 +1440,9 @@ module.exports = {
           return message.reply(`❌ ${result.error}`);
         }
 
-        // Deduct buy-in and join as host
-        userData[userId].cash -= buyIn;
-        saveData();
+        // Deduct buy-in using MongoDB and join as host
+        await economy.deductCash(userId, buyIn, 'poker_buyin');
+        if (userData[userId]) userData[userId].cash = userBalancePoker.cash - buyIn;
         poker.joinTable(channelId, userId);
 
         // Register with game manager
@@ -1402,7 +1490,9 @@ module.exports = {
           return message.reply(blockedMsg || "❌ You already have an active game!");
         }
 
-        if (userData[userId].cash < table.buyIn) {
+        // Get balance from MongoDB
+        const userBalancePokerJoin = await economy.getBalance(userId);
+        if (userBalancePokerJoin.cash < table.buyIn) {
           return message.reply(`❌ You need at least $${table.buyIn} to join!`);
         }
 
@@ -1411,8 +1501,9 @@ module.exports = {
           return message.reply(`❌ ${result.error}`);
         }
 
-        userData[userId].cash -= table.buyIn;
-        saveData();
+        // Deduct buy-in using MongoDB
+        await economy.deductCash(userId, table.buyIn, 'poker_join');
+        if (userData[userId]) userData[userId].cash = userBalancePokerJoin.cash - table.buyIn;
 
         gameManager.registerGame(userId, {
           game: 'poker',
@@ -1432,8 +1523,8 @@ module.exports = {
         }
 
         if (result.refund) {
-          userData[userId].cash += result.refund;
-          saveData();
+          await economy.addCash(userId, result.refund, 'poker_leave_refund');
+          if (userData[userId]) userData[userId].cash += result.refund;
         }
 
         gameManager.endGame(userId, false);
@@ -1441,7 +1532,7 @@ module.exports = {
         if (result.tableClosed) {
           return message.reply('✅ You left the table. Table closed (no players remaining).');
         }
-        return message.reply(`✅ You left the table. Refunded: $${result.refund}`);
+        return message.reply(`✅ You left the table. Refunded: $${result.refund.toLocaleString()}`);
       }
 
       // Start round (host only)
@@ -1579,9 +1670,10 @@ module.exports = {
           return message.reply('❌ Only the host can close the table!');
         }
 
-        // Refund all players
+        // Refund all players using MongoDB
         for (const [playerId, player] of table.players) {
-          userData[playerId].cash += player.chips;
+          await economy.addCash(playerId, player.chips, 'poker_close_refund');
+          if (userData[playerId]) userData[playerId].cash += player.chips;
           gameManager.endGame(playerId, false);
         }
         saveData();

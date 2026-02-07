@@ -8,6 +8,8 @@
  * - Guild-specific leaderboards (for bot commands)
  * - Global leaderboards (for website)
  * - Real-time leaderboard updates via live MongoDB queries
+ * 
+ * GUARANTEE: Never returns "Unknown" for usernames - uses UserResolver
  */
 
 const mongoose = require('mongoose');
@@ -17,7 +19,7 @@ const mongoose = require('mongoose');
 // ============================================================================
 
 let _Balance = null;
-let _UserCache = null;
+let _UserResolver = null;
 
 function getBalanceModel() {
     if (!_Balance) {
@@ -26,22 +28,11 @@ function getBalanceModel() {
     return _Balance;
 }
 
-function getUserCacheModel() {
-    if (!_UserCache) {
-        _UserCache = mongoose.models.UserCache;
-        if (!_UserCache) {
-            // Define inline if not exists
-            const userCacheSchema = new mongoose.Schema({
-                discordId: { type: String, required: true, unique: true, index: true },
-                username: { type: String, required: true },
-                displayName: String,
-                avatar: String,
-                lastSeen: { type: Date, default: Date.now }
-            }, { timestamps: true });
-            _UserCache = mongoose.model('UserCache', userCacheSchema);
-        }
+function getUserResolver() {
+    if (!_UserResolver) {
+        _UserResolver = require('./UserResolver');
     }
-    return _UserCache;
+    return _UserResolver;
 }
 
 // ============================================================================
@@ -61,6 +52,7 @@ function assertConnected() {
 /**
  * Get leaderboard for a guild and category
  * ALWAYS queries MongoDB directly - NO JSON, NO pre-computed cache
+ * GUARANTEE: Never returns "Unknown" for usernames
  * 
  * @param {string} guildId 
  * @param {string} category - 'money', 'blackjack', 'slotmachine', etc.
@@ -72,7 +64,7 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
     assertConnected();
     
     const Balance = getBalanceModel();
-    const UserCache = getUserCacheModel();
+    const userResolver = getUserResolver();
 
     if (category === 'money') {
         // Money leaderboard uses aggregation for total (cash + bank)
@@ -100,21 +92,25 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
             }
         ]);
 
-        // Enrich with usernames
+        // Enrich with usernames using UserResolver (never returns "Unknown")
         const discordIds = results.map(r => r.discordId);
-        const users = await UserCache.find({ discordId: { $in: discordIds } }).lean();
-        const userMap = new Map(users.map(u => [u.discordId, u]));
+        const users = await userResolver.resolveUsers(discordIds);
 
-        return results.map((entry, index) => ({
-            discordId: entry.discordId,
-            userId: entry.discordId, // Backwards compat
-            username: userMap.get(entry.discordId)?.username || 'Unknown',
-            displayName: userMap.get(entry.discordId)?.displayName || userMap.get(entry.discordId)?.username || 'Unknown',
-            value: entry.total,
-            cash: entry.cash,
-            bank: entry.bank,
-            rank: index + 1
-        }));
+        return results.map((entry, index) => {
+            const user = users.get(entry.discordId) || {};
+            return {
+                discordId: entry.discordId,
+                userId: entry.discordId, // Backwards compat
+                username: user.username || `User #${entry.discordId.slice(-4)}`,
+                displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
+                avatar: user.avatar || null,
+                avatarUrl: user.avatarUrl || userResolver.getDefaultAvatarUrl(entry.discordId),
+                value: entry.total,
+                cash: entry.cash,
+                bank: entry.bank,
+                rank: index + 1
+            };
+        });
     }
 
     // Game wins leaderboard
@@ -129,18 +125,20 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
         .limit(limit)
         .lean();
 
-    // Enrich with usernames
+    // Enrich with usernames using UserResolver
     const discordIds = results.map(r => r.discordId);
-    const users = await UserCache.find({ discordId: { $in: discordIds } }).lean();
-    const userMap = new Map(users.map(u => [u.discordId, u]));
+    const users = await userResolver.resolveUsers(discordIds);
 
     return results.map((entry, index) => {
         const value = entry.wins?.[category] || 0;
+        const user = users.get(entry.discordId) || {};
         return {
             discordId: entry.discordId,
             userId: entry.discordId,
-            username: userMap.get(entry.discordId)?.username || 'Unknown',
-            displayName: userMap.get(entry.discordId)?.displayName || userMap.get(entry.discordId)?.username || 'Unknown',
+            username: user.username || `User #${entry.discordId.slice(-4)}`,
+            displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
+            avatar: user.avatar || null,
+            avatarUrl: user.avatarUrl || userResolver.getDefaultAvatarUrl(entry.discordId),
             value,
             rank: index + 1
         };
@@ -163,6 +161,8 @@ async function getUserRank(guildId, discordId, category, memberIds = null) {
 
 /**
  * Get global leaderboard (for website)
+ * GUARANTEE: Never returns "Unknown" for usernames
+ * 
  * @param {string} type - 'total', 'cash', 'bank', game names
  * @param {number} limit 
  * @param {number} skip 
@@ -172,7 +172,7 @@ async function getGlobalLeaderboard(type = 'total', limit = 10, skip = 0) {
     assertConnected();
     
     const Balance = getBalanceModel();
-    const UserCache = getUserCacheModel();
+    const userResolver = getUserResolver();
 
     let results;
 
@@ -219,22 +219,25 @@ async function getGlobalLeaderboard(type = 'total', limit = 10, skip = 0) {
             .lean();
     }
 
-    // Enrich with usernames
+    // Enrich with usernames using UserResolver (never returns "Unknown")
     const discordIds = results.map(r => r.discordId);
-    const users = await UserCache.find({ discordId: { $in: discordIds } }).lean();
-    const userMap = new Map(users.map(u => [u.discordId, u]));
+    const users = await userResolver.resolveUsers(discordIds);
 
-    return results.map((entry, index) => ({
-        rank: skip + index + 1,
-        discordId: entry.discordId,
-        username: userMap.get(entry.discordId)?.username || 'Unknown',
-        displayName: userMap.get(entry.discordId)?.displayName || userMap.get(entry.discordId)?.username || 'Unknown',
-        avatar: userMap.get(entry.discordId)?.avatar,
-        cash: entry.cash,
-        bank: entry.bank,
-        total: entry.total || (entry.cash + entry.bank),
-        wins: entry.wins
-    }));
+    return results.map((entry, index) => {
+        const user = users.get(entry.discordId) || {};
+        return {
+            rank: skip + index + 1,
+            discordId: entry.discordId,
+            username: user.username || `User #${entry.discordId.slice(-4)}`,
+            displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
+            avatar: user.avatar || null,
+            avatarUrl: user.avatarUrl || userResolver.getDefaultAvatarUrl(entry.discordId),
+            cash: entry.cash,
+            bank: entry.bank,
+            total: entry.total || (entry.cash + entry.bank),
+            wins: entry.wins
+        };
+    });
 }
 
 // ============================================================================

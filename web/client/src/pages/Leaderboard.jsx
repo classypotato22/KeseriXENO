@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useSocket } from '../hooks/useSocket'
+import { useUserCache } from '../hooks/useUserCache'
 import './Leaderboard.css'
 
 function Leaderboard() {
     const { subscribeToLeaderboard, unsubscribeFromLeaderboard } = useSocket()
+    const { hydrateCache, resolveUser, getAvatarUrl } = useUserCache()
     const [leaderboard, setLeaderboard] = useState([])
     const [type, setType] = useState('total')
     const [loading, setLoading] = useState(true)
@@ -23,7 +25,12 @@ function Leaderboard() {
             const res = await fetch(`/api/leaderboard?type=${type}&limit=25`)
             if (res.ok) {
                 const data = await res.json()
-                setLeaderboard(data.leaderboard || [])
+                const entries = data.leaderboard || []
+                
+                // Hydrate user cache with leaderboard data
+                hydrateCache(entries)
+                
+                setLeaderboard(entries)
             }
         } catch (error) {
             console.error('Failed to fetch leaderboard:', error)
@@ -36,11 +43,16 @@ function Leaderboard() {
         return new Intl.NumberFormat().format(amount || 0)
     }
 
-    const getAvatarUrl = (user) => {
-        if (!user?.avatar) {
-            return `https://cdn.discordapp.com/embed/avatars/${parseInt(user?.discordId || '0') % 5}.png`
-        }
-        return `https://cdn.discordapp.com/avatars/${user.discordId}/${user.avatar}.${user.avatar.startsWith('a_') ? 'gif' : 'png'}?size=64`
+    // Use UserCache for avatar resolution - NEVER shows broken images
+    const getEntryAvatarUrl = (entry) => {
+        const user = resolveUser(entry.discordId)
+        return user.avatarUrl || getAvatarUrl(entry)
+    }
+
+    // Use UserCache for username - NEVER shows "Unknown"
+    const getEntryUsername = (entry) => {
+        const user = resolveUser(entry.discordId)
+        return user.displayName || user.username || entry.displayName || entry.username || `User #${entry.discordId?.slice(-4) || '0000'}`
     }
 
     const getRankClass = (rank) => {
@@ -113,12 +125,17 @@ function Leaderboard() {
                                         <td>
                                             <div className="player-cell">
                                                 <img
-                                                    src={getAvatarUrl(entry)}
+                                                    src={getEntryAvatarUrl(entry)}
                                                     alt=""
                                                     className="avatar"
+                                                    onError={(e) => {
+                                                        // Fallback to default avatar on error
+                                                        const index = Number(BigInt(entry.discordId || '0') % 5n)
+                                                        e.target.src = `https://cdn.discordapp.com/embed/avatars/${index}.png`
+                                                    }}
                                                 />
                                                 <span className="player-name">
-                                                    {entry.username || 'Unknown'}
+                                                    {getEntryUsername(entry)}
                                                 </span>
                                             </div>
                                         </td>
