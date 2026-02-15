@@ -5,7 +5,7 @@ module.exports = {
   description: 'Chicken Fight - Risk vs Greed Game',
   category: 'games',
 
-  async execute(message, args, client, { userData, saveData, updateLeaderboardForUser }) {
+  async execute(message, args, client, { userData, saveData, updateLeaderboardForUser, economy }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
 
@@ -13,6 +13,13 @@ module.exports = {
     if (command !== "!chickenfight" && command !== "!cf") {
       return false;
     }
+
+    // DM Guard - All game commands require a guild context
+    if (!message.guild) {
+      return message.reply("❌ Game commands can only be used in a server.");
+    }
+
+    const guildId = message.guild.id;
 
     // ============================================
     // PHASE 1: PRE-CHECKS (NO MONEY DEDUCTION YET)
@@ -45,20 +52,11 @@ module.exports = {
       return message.reply("❌ Please provide a valid bet amount.");
     }
 
-    // Initialize user data if needed
-    if (!userData[userId]) {
-      userData[userId] = { cash: 1000, bank: 0 };
-    }
-
-    // Migrate old balance if needed
-    if (userData[userId].balance !== undefined) {
-      userData[userId].cash = userData[userId].balance;
-      userData[userId].bank = 0;
-      delete userData[userId].balance;
-    }
+    // Get user balance from MongoDB (guild-scoped)
+    const userBalance = await economy.getBalance(guildId, userId);
+    const userCash = userBalance.cash;
 
     // Check if user has enough cash
-    const userCash = userData[userId].cash || 0;
     if (userCash < bet) {
       return message.reply(`❌ You don't have enough cash! You have $${userCash}.`);
     }
@@ -69,6 +67,7 @@ module.exports = {
 
     // Create game state (not added to tracker yet)
     const gameState = {
+      guildId: guildId,
       userId: userId,
       bet: bet,
       risk: 0,
@@ -145,9 +144,8 @@ module.exports = {
     // Step 3: Only AFTER reactions are successfully added:
     // - Deduct the bet amount
     // - Mark the user as having an active game
-    userData[userId].cash -= bet;
-    saveData();
-    await updateLeaderboardForUser(userId, client.guilds.cache);
+    await economy.deductCash(guildId, userId, bet, 'chickenfight_bet');
+    await updateLeaderboardForUser(guildId, userId);
 
     global.activeChickenGames.set(userId, gameState);
 
@@ -208,10 +206,10 @@ module.exports = {
 
         if (reaction.emoji.name === '🐔') {
           // Continue button
-          await handleContinue(gameState, userData, userId, bet, gameMessage, client);
+          await handleContinue(gameState, economy, guildId, userId, bet, gameMessage, client);
         } else if (reaction.emoji.name === '💰') {
           // Cash out button
-          await handleCashOut(gameState, userData, userId, bet, gameMessage, client, saveData, updateLeaderboardForUser);
+          await handleCashOut(gameState, economy, guildId, userId, bet, gameMessage, client, updateLeaderboardForUser);
         }
       } catch (error) {
         console.error('❌ Error in collector:', error.message);
@@ -225,7 +223,7 @@ module.exports = {
       try {
         if (!gameState.gameOver) {
           // Auto cash-out on timeout or idle
-          await handleCashOut(gameState, userData, userId, bet, gameMessage, client, saveData, updateLeaderboardForUser, true);
+          await handleCashOut(gameState, economy, guildId, userId, bet, gameMessage, client, updateLeaderboardForUser, true);
         }
       } catch (error) {
         console.error('❌ Error in collector end event:', error.message);
@@ -244,7 +242,7 @@ module.exports = {
 // HELPER FUNCTIONS
 // ============================================
 
-async function handleContinue(gameState, userData, userId, bet, gameMessage, client) {
+async function handleContinue(gameState, economy, guildId, userId, bet, gameMessage, client) {
   // Increase risk by random amount (2% to 8%)
   const riskIncrease = Math.floor(Math.random() * 7) + 2;
   gameState.risk += riskIncrease;
@@ -265,7 +263,10 @@ async function handleContinue(gameState, userData, userId, bet, gameMessage, cli
     // EXPLOSION! Player loses
     gameState.gameOver = true;
 
-    const currentBalance = userData[userId].cash;
+    // Get current balance from economy service (guild-scoped)
+    const balanceData = await economy.getBalance(guildId, userId);
+    const currentBalance = balanceData.cash;
+    
     const lossEmbed = {
       color: 0xff0000,
       title: '💥 BOOM! The chicken exploded!',
@@ -313,7 +314,10 @@ async function handleContinue(gameState, userData, userId, bet, gameMessage, cli
     gameState.collector.stop();
   } else {
     // Continue - update message
-    const currentBalance = userData[userId].cash;
+    // Get current balance from economy service (guild-scoped)
+    const balanceData = await economy.getBalance(guildId, userId);
+    const currentBalance = balanceData.cash;
+    
     const potentialWinnings = Math.floor(bet * gameState.multiplier);
     const continueEmbed = {
       color: 0xffd700,
@@ -366,18 +370,22 @@ async function handleContinue(gameState, userData, userId, bet, gameMessage, cli
   }
 }
 
-async function handleCashOut(gameState, userData, userId, bet, gameMessage, client, saveData, updateLeaderboardForUser, isTimeout = false) {
+async function handleCashOut(gameState, economy, guildId, userId, bet, gameMessage, client, updateLeaderboardForUser, isTimeout = false) {
   gameState.gameOver = true;
 
   const winnings = Math.floor(bet * gameState.multiplier);
-  userData[userId].cash += winnings;
-  saveData();
-  await updateLeaderboardForUser(userId, client.guilds.cache);
+  
+  // Add winnings using economy service (guild-scoped)
+  await economy.addCash(guildId, userId, winnings, 'chickenfight_win');
+  await updateLeaderboardForUser(guildId, userId);
+
+  // Get updated balance
+  const updatedBalance = await economy.getBalance(guildId, userId);
+  const newBalance = updatedBalance.cash;
+  const previousBalance = newBalance - winnings;
 
   const profit = winnings - bet;
   const profitText = profit > 0 ? `+$${profit}` : `$${profit}`;
-  const newBalance = userData[userId].cash;
-  const previousBalance = newBalance - winnings;
 
   const winEmbed = {
     color: 0x00ff00,

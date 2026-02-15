@@ -36,6 +36,7 @@ function AdminSidebar({ currentPage, onNavigate }) {
     const navItems = [
         { id: 'dashboard', label: 'Dashboard', icon: '📊' },
         { id: 'economy', label: 'Economy', icon: '💰' },
+        { id: 'shop', label: 'Shop', icon: '🛒' },
         { id: 'games', label: 'Games', icon: '🎮' },
         { id: 'channels', label: 'Channels', icon: '📺' },
         { id: 'roles', label: 'Roles', icon: '👑' },

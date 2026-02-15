@@ -132,7 +132,7 @@ async function setMoneyAuditLog(guildId, enabled, channelId, performedBy) {
  * @param {string} performedBy 
  */
 async function addMoney(guildId, userId, type, amount, performedBy) {
-    const balance = await Balance.getOrCreate(userId);
+    const balance = await Balance.getOrCreate(guildId, userId);
     const previous = balance[type];
     
     // Check max balance
@@ -169,7 +169,7 @@ async function addMoney(guildId, userId, type, amount, performedBy) {
  * @param {string} performedBy 
  */
 async function removeMoney(guildId, userId, type, amount, performedBy) {
-    const balance = await Balance.getOrCreate(userId);
+    const balance = await Balance.getOrCreate(guildId, userId);
     const previous = balance[type];
     
     balance[type] = Math.max(0, balance[type] - amount);
@@ -209,7 +209,7 @@ async function addMoneyToRole(guild, roleId, type, amount, performedBy) {
     for (const [memberId, member] of members) {
         if (member.user.bot) continue;
         
-        const balance = await Balance.getOrCreate(memberId);
+        const balance = await Balance.getOrCreate(guild.id, memberId);
         
         // Respect max balance
         if (maxBalance) {
@@ -247,7 +247,7 @@ async function removeMoneyFromRole(guild, roleId, type, amount, performedBy) {
     for (const [memberId, member] of members) {
         if (member.user.bot) continue;
         
-        const balance = await Balance.getOrCreate(memberId);
+        const balance = await Balance.getOrCreate(guild.id, memberId);
         balance[type] = Math.max(0, balance[type] - amount);
         await balance.save();
         affected++;
@@ -265,7 +265,7 @@ async function removeMoneyFromRole(guild, roleId, type, amount, performedBy) {
  * @param {string} performedBy 
  */
 async function resetUserMoney(guildId, userId, performedBy) {
-    const balance = await Balance.getOrCreate(userId);
+    const balance = await Balance.getOrCreate(guildId, userId);
     const config = await GuildConfig.getOrCreate(guildId);
     
     const previous = { cash: balance.cash, bank: balance.bank };
@@ -295,7 +295,7 @@ async function resetEconomy(guild, performedBy) {
     for (const [memberId, member] of members) {
         if (member.user.bot) continue;
         
-        const balance = await Balance.findOne({ discordId: memberId });
+        const balance = await Balance.findOne({ guildId: guild.id, discordId: memberId });
         if (balance) {
             balance.cash = startBalance;
             balance.bank = 0;

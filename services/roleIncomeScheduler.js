@@ -100,7 +100,7 @@ async function processRoleIncome(client) {
 }
 
 /**
- * Process payout for a single role
+ * Process payout for a single role (GUILD-SCOPED)
  * @param {Guild} guild - Discord.js Guild
  * @param {Object} roleIncome - Role income configuration
  * @param {string} currencySymbol - Currency symbol
@@ -111,6 +111,7 @@ async function processRolePayout(guild, roleIncome, currencySymbol) {
         return { success: false, message: 'Role not found', affected: 0 };
     }
 
+    const guildId = guild.id;
     const members = role.members;
     let affected = 0;
 
@@ -118,7 +119,7 @@ async function processRolePayout(guild, roleIncome, currencySymbol) {
         if (member.user.bot) continue;
 
         try {
-            const balance = await Balance.getOrCreate(memberId);
+            const balance = await Balance.getOrCreate(guildId, memberId);
             balance[roleIncome.type] += roleIncome.amount;
             await balance.save();
             affected++;

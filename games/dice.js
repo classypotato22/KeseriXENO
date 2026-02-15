@@ -118,9 +118,11 @@ function getDiceEmoji(value) {
  * @param {object} params.message - Discord message
  * @param {object} params.userData - User data
  * @param {function} params.saveData - Save function
+ * @param {object} [params.economy] - MongoDB economy service
+ * @param {string} [params.guildId] - Guild ID for MongoDB operations
  * @returns {Promise<object>} Game result
  */
-async function playDice({ userId, betAmount, betType, message, userData, saveData }) {
+async function playDice({ userId, betAmount, betType, message, userData, saveData, economy, guildId }) {
     // Validate bet
     if (isNaN(betAmount) || betAmount <= 0) {
         throw new Error('Bet must be a positive number!');
@@ -140,14 +142,26 @@ async function playDice({ userId, betAmount, betType, message, userData, saveDat
         );
     }
 
-    // Check balance
-    if (!userData[userId] || userData[userId].cash < betAmount) {
+    // Check balance using MongoDB economy service if available, otherwise fall back to userData
+    let currentCash;
+    if (economy && guildId) {
+        const balanceData = await economy.getBalance(guildId, userId);
+        currentCash = balanceData.cash;
+    } else {
+        currentCash = (userData[userId] && userData[userId].cash) || 0;
+    }
+
+    if (currentCash < betAmount) {
         throw new Error('Insufficient balance!');
     }
 
-    // Deduct bet
-    userData[userId].cash -= betAmount;
-    saveData();
+    // Deduct bet using MongoDB economy service if available
+    if (economy && guildId) {
+        await economy.deductCash(guildId, userId, betAmount, 'dice_bet');
+    } else {
+        userData[userId].cash -= betAmount;
+        saveData();
+    }
 
     // Roll the dice
     const result = roll();
@@ -155,10 +169,23 @@ async function playDice({ userId, betAmount, betType, message, userData, saveDat
     const multiplier = getMultiplier(bet);
     const winAmount = isWin ? Math.floor(betAmount * multiplier) : 0;
 
-    // Add winnings
+    // Add winnings using MongoDB economy service if available
     if (isWin) {
-        userData[userId].cash += winAmount;
-        saveData();
+        if (economy && guildId) {
+            await economy.addCash(guildId, userId, winAmount, 'dice_win');
+        } else {
+            userData[userId].cash += winAmount;
+            saveData();
+        }
+    }
+
+    // Get updated balance for display
+    let displayBalance;
+    if (economy && guildId) {
+        const updatedBalance = await economy.getBalance(guildId, userId);
+        displayBalance = updatedBalance.cash;
+    } else {
+        displayBalance = userData[userId].cash;
     }
 
     // Build result embed
@@ -173,7 +200,7 @@ async function playDice({ userId, betAmount, betType, message, userData, saveDat
         )
         .setColor(isWin ? '#00FF00' : '#FF0000')
         .addFields(
-            { name: 'Balance', value: `$${userData[userId].cash}`, inline: true }
+            { name: 'Balance', value: `$${displayBalance.toLocaleString()}`, inline: true }
         )
         .setTimestamp();
 

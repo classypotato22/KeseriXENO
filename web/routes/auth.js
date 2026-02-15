@@ -96,9 +96,6 @@ router.get('/discord/callback', authLimiter, async (req, res) => {
         publicProfile.guilds = user.guilds; // Include full guilds data in session
         req.session.user = publicProfile;
 
-        // Ensure balance exists
-        await Balance.getOrCreate(discordUser.id);
-
         // Regenerate session for security
         await regenerateSession(req);
 

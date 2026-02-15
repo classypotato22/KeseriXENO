@@ -397,29 +397,33 @@ async function getUserProfile(discordId) {
 }
 
 // ============================================================================
-// BALANCE OPERATIONS
+// BALANCE OPERATIONS (GUILD-SCOPED)
 // ============================================================================
 
 /**
- * Get or create user balance
+ * Get or create user balance (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @returns {Promise<Object>}
  */
-async function getBalanceDoc(discordId) {
+async function getBalanceDoc(guildId, discordId) {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     const Balance = getBalanceModel();
-    return Balance.getOrCreate(discordId);
+    return Balance.getOrCreate(guildId, discordId);
 }
 
 /**
- * Get balance summary
+ * Get balance summary (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @returns {Promise<{cash: number, bank: number, total: number}>}
  */
-async function getBalanceSummary(discordId) {
+async function getBalanceSummary(guildId, discordId) {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     const Balance = getBalanceModel();
-    const balance = await Balance.getOrCreate(discordId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return {
         cash: balance.cash,
         bank: balance.bank,
@@ -428,15 +432,17 @@ async function getBalanceSummary(discordId) {
 }
 
 /**
- * Set balance directly
+ * Set balance directly (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {Object} values - { cash?, bank? }
  * @returns {Promise<Object>}
  */
-async function setBalance(discordId, values) {
+async function setBalance(guildId, discordId, values) {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     const Balance = getBalanceModel();
-    const balance = await Balance.getOrCreate(discordId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     
     if (typeof values.cash === 'number') balance.cash = Math.max(0, values.cash);
     if (typeof values.bank === 'number') balance.bank = Math.max(0, values.bank);
@@ -446,24 +452,27 @@ async function setBalance(discordId, values) {
 }
 
 /**
- * Add cash to user
+ * Add cash to user (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  * @param {string} reason 
  * @returns {Promise<Object>}
  */
-async function addCash(discordId, amount, reason = 'unknown') {
+async function addCash(guildId, discordId, amount, reason = 'unknown') {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     const Balance = getBalanceModel();
     const Transaction = getTransactionModel();
     
-    const balance = await Balance.getOrCreate(discordId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     const oldCash = balance.cash;
     
     await balance.addCash(amount);
     
     // Log transaction
     await Transaction.log({
+        guildId,
         discordId,
         type: 'credit',
         amount,
@@ -476,18 +485,20 @@ async function addCash(discordId, amount, reason = 'unknown') {
 }
 
 /**
- * Deduct cash from user
+ * Deduct cash from user (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  * @param {string} reason 
  * @returns {Promise<{success: boolean, cash: number, bank: number}>}
  */
-async function deductCash(discordId, amount, reason = 'unknown') {
+async function deductCash(guildId, discordId, amount, reason = 'unknown') {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     const Balance = getBalanceModel();
     const Transaction = getTransactionModel();
     
-    const balance = await Balance.getOrCreate(discordId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     const oldCash = balance.cash;
 
     if (balance.cash < amount) {
@@ -498,6 +509,7 @@ async function deductCash(discordId, amount, reason = 'unknown') {
 
     // Log transaction
     await Transaction.log({
+        guildId,
         discordId,
         type: 'debit',
         amount,
@@ -514,7 +526,7 @@ async function deductCash(discordId, amount, reason = 'unknown') {
 // ============================================================================
 
 /**
- * Get leaderboard for a guild and category
+ * Get leaderboard for a guild and category (GUILD-SCOPED)
  * ALWAYS queries MongoDB - no JSON, no cache fallback
  * 
  * @param {string} guildId 
@@ -524,6 +536,7 @@ async function deductCash(discordId, amount, reason = 'unknown') {
  */
 async function getLeaderboard(guildId, category, limit = 100) {
     assertConnected();
+    if (!guildId) throw new Error('guildId is required');
     
     const Balance = getBalanceModel();
     const UserCache = getUserCache();
@@ -533,8 +546,9 @@ async function getLeaderboard(guildId, category, limit = 100) {
 
     switch (category) {
         case 'money':
-            // Use aggregation to sort by total (cash + bank)
+            // Use aggregation to sort by total (cash + bank), filtered by guildId
             const moneyResults = await Balance.aggregate([
+                { $match: { guildId } },
                 {
                     $addFields: {
                         total: { $add: ['$cash', '$bank'] }
@@ -605,8 +619,8 @@ async function getLeaderboard(guildId, category, limit = 100) {
             return [];
     }
 
-    // For game wins leaderboards
-    const gameResults = await Balance.find({ [sortField]: { $gt: 0 } })
+    // For game wins leaderboards (GUILD-SCOPED)
+    const gameResults = await Balance.find({ guildId, [sortField]: { $gt: 0 } })
         .sort({ [sortField]: -1 })
         .limit(limit)
         .lean();

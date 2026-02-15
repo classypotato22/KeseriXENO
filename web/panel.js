@@ -28,6 +28,7 @@ const userRoutes = require('./routes/user');
 const adminRoutes = require('./routes/admin');
 const usersRoutes = require('./routes/users');
 const guildsRoutes = require('./routes/guilds');
+const shopRoutes = require('./routes/shop');
 
 // Bot client accessor
 const botClientAccessor = require('./botClient');
@@ -99,6 +100,7 @@ async function init(config) {
   app.use('/api', userRoutes); // Also mount at /api for /api/leaderboard
   app.use('/api/admin', adminRoutes);
   app.use('/api/guilds', guildsRoutes);
+  app.use('/api/admin/shop', shopRoutes);
 
   // Health check (public) - includes stats for homepage
   app.get('/api/health', async (req, res) => {

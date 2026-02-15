@@ -16,8 +16,11 @@ module.exports = {
         const command = args[0]?.toLowerCase();
         const userId = message.author.id;
 
+        // Guard: requires guild context
+        if (!message.guild || !message.member) return false;
+
         // Check if user is admin
-        const isAdmin = message.guild.ownerId === userId || message.member.permissions.has('Administrator');
+        const isAdmin = message.guild.ownerId === userId || message.member.permissions?.has('Administrator');
 
         if (!isAdmin) return false;
 

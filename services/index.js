@@ -16,6 +16,7 @@ const users = require('./users');
 const guilds = require('./guilds');
 const leaderboard = require('./leaderboard');
 const shop = require('./shop');
+const shopInventoryService = require('./shopInventoryService');
 const MongoResolver = require('./MongoResolver');
 const userResolver = require('./UserResolver');
 
@@ -45,6 +46,32 @@ async function init() {
     if (!MongoResolver.isReady()) {
         console.error('❌ FATAL: MongoDB connection not ready');
         process.exit(1);
+    }
+
+    // =========================================================================
+    // MIGRATION: Drop old discordId-only index for guild-scoping
+    // This is a one-time migration that ensures the old global index is removed
+    // =========================================================================
+    try {
+        const mongoose = require('mongoose');
+        const db = mongoose.connection.db;
+        if (db) {
+            const collections = await db.listCollections({ name: 'balances' }).toArray();
+            if (collections.length > 0) {
+                const indexes = await db.collection('balances').indexes();
+                const oldIndex = indexes.find(idx => idx.name === 'discordId_1');
+                if (oldIndex) {
+                    console.log('🔧 Migrating: Dropping old discordId_1 index for guild-scoping...');
+                    await db.collection('balances').dropIndex('discordId_1');
+                    console.log('✅ Migration complete: Old index dropped');
+                }
+            }
+        }
+    } catch (migrationError) {
+        // Index might not exist - that's fine
+        if (migrationError.code !== 27) {
+            console.warn('⚠️ Index migration warning:', migrationError.message);
+        }
     }
 
     // Initialize UserResolver (must be after MongoDB connection)
@@ -96,6 +123,7 @@ module.exports = {
     guilds,
     leaderboard,
     shop,
+    shopInventoryService,
 
     // Game Management System
     core,

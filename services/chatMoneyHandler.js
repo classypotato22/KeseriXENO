@@ -61,8 +61,8 @@ async function processMessage(message) {
         const maxAmount = chatMoney.maxAmount || 10;
         const amount = Math.floor(Math.random() * (maxAmount - minAmount + 1)) + minAmount;
 
-        // Check max balance
-        const balance = await Balance.getOrCreate(userId);
+        // Check max balance (GUILD-SCOPED)
+        const balance = await Balance.getOrCreate(guildId, userId);
         const maxCash = config.maxBalance?.cash;
         
         if (maxCash && (balance.cash + amount > maxCash)) {

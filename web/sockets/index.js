@@ -128,21 +128,51 @@ function init(httpServer, sessionMiddleware) {
             }
         });
 
-        // Event: Request balance refresh
-        socket.on('balance:refresh', async () => {
+        // Event: Request balance refresh (GUILD-SCOPED)
+        socket.on('balance:refresh', async (data) => {
             if (!socketRateLimiter.allow(socket.id)) {
                 return socket.emit('error', { message: 'Rate limited' });
             }
 
             try {
+                const guildId = data?.guildId;
+                if (!guildId) {
+                    return socket.emit('error', { message: 'guildId is required' });
+                }
+
                 const Balance = require('../models/Balance');
-                const balance = await Balance.findOne({ discordId: userId });
+                const balance = await Balance.findOne({ guildId, discordId: userId });
 
                 if (balance) {
+                    const stats = balance.getStats();
                     socket.emit('balance:update', {
+                        guildId,
                         cash: balance.cash,
                         bank: balance.bank,
-                        total: balance.cash + balance.bank
+                        total: balance.cash + balance.bank,
+                        wins: stats.wins,
+                        losses: stats.losses,
+                        totalGames: stats.totalGames,
+                        winRate: stats.winRate,
+                        totalWagered: stats.totalWagered,
+                        totalWon: stats.totalWon,
+                        netProfit: stats.netProfit,
+                        timestamp: Date.now()
+                    });
+                } else {
+                    socket.emit('balance:update', {
+                        guildId,
+                        cash: 0,
+                        bank: 0,
+                        total: 0,
+                        wins: {},
+                        losses: {},
+                        totalGames: 0,
+                        winRate: '0',
+                        totalWagered: 0,
+                        totalWon: 0,
+                        netProfit: 0,
+                        timestamp: Date.now()
                     });
                 }
             } catch (error) {

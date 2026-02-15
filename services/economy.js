@@ -4,12 +4,14 @@
  * Unified data layer for bot and web panel.
  * All balance operations go through MongoDB.
  * 
+ * GUILD-SCOPED: All operations require guildId to isolate data per server.
+ * 
  * USAGE:
  *   const economy = require('./services/economy');
  *   await economy.init(); // Call once at startup
  *   
- *   const balance = await economy.getBalance(userId);
- *   await economy.addCash(userId, 100, 'daily');
+ *   const balance = await economy.getBalance(guildId, userId);
+ *   await economy.addCash(guildId, userId, 100, 'daily');
  */
 
 const mongoose = require('mongoose');
@@ -52,12 +54,24 @@ async function init() {
 }
 
 /**
- * Get user balance
+ * Validate guildId parameter
+ * @param {string} guildId 
+ */
+function assertGuildId(guildId) {
+    if (!guildId) {
+        throw new Error('guildId is required - economy operations must be guild-scoped');
+    }
+}
+
+/**
+ * Get user balance (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @returns {Promise<{cash: number, bank: number, total: number}>}
  */
-async function getBalance(discordId) {
-    const balance = await Balance.getOrCreate(discordId);
+async function getBalance(guildId, discordId) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return {
         cash: balance.cash,
         bank: balance.bank,
@@ -66,12 +80,14 @@ async function getBalance(discordId) {
 }
 
 /**
- * Get full user data (for backwards compatibility)
+ * Get full user data (GUILD-SCOPED, for backwards compatibility)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @returns {Promise<Object>}
  */
-async function getUserData(discordId) {
-    const balance = await Balance.getOrCreate(discordId);
+async function getUserData(guildId, discordId) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return {
         cash: balance.cash,
         bank: balance.bank,
@@ -82,6 +98,8 @@ async function getUserData(discordId) {
         lastWork: balance.lastWork,
         lastCrime: balance.lastCrime,
         lastRob: balance.lastRob,
+        lastWeekly: balance.lastWeekly,
+        lastCollect: balance.lastCollect,
         inventory: balance.inventory || [],
         totalWagered: balance.totalWagered || 0,
         totalWon: balance.totalWon || 0
@@ -89,33 +107,38 @@ async function getUserData(discordId) {
 }
 
 /**
- * Initialize user data if doesn't exist
+ * Initialize user data if doesn't exist (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @returns {Promise<boolean>} true if new user was created
  */
-async function initializeUser(discordId) {
-    const existing = await Balance.findOne({ discordId });
+async function initializeUser(guildId, discordId) {
+    assertGuildId(guildId);
+    const existing = await Balance.findOne({ guildId, discordId });
     if (existing) return false;
 
-    await Balance.getOrCreate(discordId);
+    await Balance.getOrCreate(guildId, discordId);
     return true;
 }
 
 /**
- * Add cash to user
+ * Add cash to user (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  * @param {string} reason 
  * @returns {Promise<{cash: number, bank: number}>}
  */
-async function addCash(discordId, amount, reason = 'unknown') {
-    const balance = await Balance.getOrCreate(discordId);
+async function addCash(guildId, discordId, amount, reason = 'unknown') {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     const oldCash = balance.cash;
 
     await balance.addCash(amount);
 
     // Log transaction
     await Transaction.log({
+        guildId,
         discordId,
         type: 'credit',
         amount,
@@ -128,14 +151,16 @@ async function addCash(discordId, amount, reason = 'unknown') {
 }
 
 /**
- * Deduct cash from user
+ * Deduct cash from user (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  * @param {string} reason 
  * @returns {Promise<{success: boolean, cash: number, bank: number}>}
  */
-async function deductCash(discordId, amount, reason = 'unknown') {
-    const balance = await Balance.getOrCreate(discordId);
+async function deductCash(guildId, discordId, amount, reason = 'unknown') {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     const oldCash = balance.cash;
 
     if (balance.cash < amount) {
@@ -146,6 +171,7 @@ async function deductCash(discordId, amount, reason = 'unknown') {
 
     // Log transaction
     await Transaction.log({
+        guildId,
         discordId,
         type: 'debit',
         amount,
@@ -158,24 +184,28 @@ async function deductCash(discordId, amount, reason = 'unknown') {
 }
 
 /**
- * Set cash directly (use sparingly)
+ * Set cash directly (GUILD-SCOPED, use sparingly)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  */
-async function setCash(discordId, amount) {
-    const balance = await Balance.getOrCreate(discordId);
+async function setCash(guildId, discordId, amount) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     balance.cash = Math.max(0, amount);
     await balance.save();
     return { cash: balance.cash, bank: balance.bank };
 }
 
 /**
- * Deposit to bank
+ * Deposit to bank (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  */
-async function deposit(discordId, amount) {
-    const balance = await Balance.getOrCreate(discordId);
+async function deposit(guildId, discordId, amount) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
 
     if (balance.cash < amount) {
         return { success: false, message: 'Insufficient cash' };
@@ -189,12 +219,14 @@ async function deposit(discordId, amount) {
 }
 
 /**
- * Withdraw from bank
+ * Withdraw from bank (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} amount 
  */
-async function withdraw(discordId, amount) {
-    const balance = await Balance.getOrCreate(discordId);
+async function withdraw(guildId, discordId, amount) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
 
     if (balance.bank < amount) {
         return { success: false, message: 'Insufficient bank balance' };
@@ -208,20 +240,23 @@ async function withdraw(discordId, amount) {
 }
 
 /**
- * Record game result
+ * Record game result (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {string} game 
  * @param {boolean} won 
  * @param {number} amount - Profit/loss amount
  * @param {number} bet - Original bet amount
  */
-async function recordGameResult(discordId, game, won, amount, bet) {
-    const balance = await Balance.getOrCreate(discordId);
+async function recordGameResult(guildId, discordId, game, won, amount, bet) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
 
     await balance.recordGame(game, won, amount, bet);
 
     // Log transaction
     await Transaction.log({
+        guildId,
         discordId,
         type: won ? 'win' : 'loss',
         amount: Math.abs(amount),
@@ -235,15 +270,17 @@ async function recordGameResult(discordId, game, won, amount, bet) {
 }
 
 /**
- * Update timestamp (lastDaily, lastWork, etc.)
+ * Update timestamp (GUILD-SCOPED, lastDaily, lastWork, etc.)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {string} field 
  * @param {Date} timestamp 
  */
-async function updateTimestamp(discordId, field, timestamp = new Date()) {
-    const balance = await Balance.getOrCreate(discordId);
+async function updateTimestamp(guildId, discordId, field, timestamp = new Date()) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
 
-    const validFields = ['lastDaily', 'lastWork', 'lastCrime', 'lastRob'];
+    const validFields = ['lastDaily', 'lastWork', 'lastCrime', 'lastRob', 'lastWeekly', 'lastCollect'];
     if (!validFields.includes(field)) {
         throw new Error(`Invalid timestamp field: ${field}`);
     }
@@ -255,28 +292,33 @@ async function updateTimestamp(discordId, field, timestamp = new Date()) {
 }
 
 /**
- * Get timestamp
+ * Get timestamp (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {string} field 
  */
-async function getTimestamp(discordId, field) {
-    const balance = await Balance.getOrCreate(discordId);
+async function getTimestamp(guildId, discordId, field) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return balance[field] || null;
 }
 
 /**
- * Transfer money between users
+ * Transfer money between users (GUILD-SCOPED, same guild only)
+ * @param {string} guildId 
  * @param {string} fromId 
  * @param {string} toId 
  * @param {number} amount 
  */
-async function transfer(fromId, toId, amount) {
+async function transfer(guildId, fromId, toId, amount) {
+    assertGuildId(guildId);
+    
     const session = await mongoose.startSession();
     session.startTransaction();
 
     try {
-        const fromBalance = await Balance.getOrCreate(fromId);
-        const toBalance = await Balance.getOrCreate(toId);
+        const fromBalance = await Balance.getOrCreate(guildId, fromId);
+        const toBalance = await Balance.getOrCreate(guildId, toId);
 
         if (fromBalance.cash < amount) {
             await session.abortTransaction();
@@ -290,6 +332,27 @@ async function transfer(fromId, toId, amount) {
         await toBalance.save({ session });
 
         await session.commitTransaction();
+
+        // Log transactions for both users
+        await Transaction.log({
+            guildId,
+            discordId: fromId,
+            type: 'transfer_out',
+            amount,
+            relatedUserId: toId,
+            balanceBefore: fromBalance.cash + amount,
+            balanceAfter: fromBalance.cash
+        });
+
+        await Transaction.log({
+            guildId,
+            discordId: toId,
+            type: 'transfer_in',
+            amount,
+            relatedUserId: fromId,
+            balanceBefore: toBalance.cash - amount,
+            balanceAfter: toBalance.cash
+        });
 
         return {
             success: true,
@@ -305,42 +368,50 @@ async function transfer(fromId, toId, amount) {
 }
 
 /**
- * Get leaderboard
+ * Get leaderboard (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} type - 'cash', 'bank', or 'total'
  * @param {number} limit 
  */
-async function getLeaderboard(type = 'total', limit = 10) {
-    return Balance.getLeaderboard(type, limit);
+async function getLeaderboard(guildId, type = 'total', limit = 10) {
+    assertGuildId(guildId);
+    return Balance.getLeaderboard(guildId, type, limit);
 }
 
 /**
- * Get user stats
+ * Get user stats (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  */
-async function getStats(discordId) {
-    const balance = await Balance.getOrCreate(discordId);
+async function getStats(guildId, discordId) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return balance.getStats();
 }
 
 /**
- * Add inventory item
+ * Add inventory item (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {Object} item 
  */
-async function addInventoryItem(discordId, item) {
-    const balance = await Balance.getOrCreate(discordId);
+async function addInventoryItem(guildId, discordId, item) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     balance.inventory.push(item);
     await balance.save();
     return balance.inventory;
 }
 
 /**
- * Remove inventory item
+ * Remove inventory item (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  * @param {number} index 
  */
-async function removeInventoryItem(discordId, index) {
-    const balance = await Balance.getOrCreate(discordId);
+async function removeInventoryItem(guildId, discordId, index) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     if (index >= 0 && index < balance.inventory.length) {
         balance.inventory.splice(index, 1);
         await balance.save();
@@ -349,11 +420,13 @@ async function removeInventoryItem(discordId, index) {
 }
 
 /**
- * Get inventory
+ * Get inventory (GUILD-SCOPED)
+ * @param {string} guildId 
  * @param {string} discordId 
  */
-async function getInventory(discordId) {
-    const balance = await Balance.getOrCreate(discordId);
+async function getInventory(guildId, discordId) {
+    assertGuildId(guildId);
+    const balance = await Balance.getOrCreate(guildId, discordId);
     return balance.inventory || [];
 }
 

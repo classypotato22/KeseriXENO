@@ -9,6 +9,7 @@ const slotmachine = require("./games/slotmachine");
 const roulette = require("./games/roulette");
 const russian = require("./games/russianroulette");
 const doubleornothing = require("./games/doubleornothing");
+const shopSystem = require("./games/shop");
 
 // Import utilities
 const helpers = require("./utils/helpers/helpers");
@@ -25,6 +26,7 @@ const userCache = services.users;
 const userResolver = services.userResolver; // Production-grade user resolution
 const guildCache = services.guilds;
 const shopService = services.shop;
+const shopInventoryService = services.shopInventoryService; // New shop/inventory/trade service
 
 // Import chat money handler and role income scheduler
 const chatMoneyHandler = require("./services/chatMoneyHandler");
@@ -76,6 +78,7 @@ const itemCreationSessions = new Map();
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMessageReactions,
@@ -138,12 +141,16 @@ const userData = new Proxy({}, {
 });
 
 /**
- * Load user data from MongoDB into cache
+ * Load user data from MongoDB into cache (GUILD-SCOPED)
+ * @param {string} guildId - Guild ID for data isolation
+ * @param {string} userId - Discord user ID
  */
-async function loadUserFromDB(userId) {
+async function loadUserFromDB(guildId, userId) {
+  if (!guildId) return null;
   try {
-    const data = await economy.getUserData(userId);
-    userDataCache.set(userId, data);
+    const data = await economy.getUserData(guildId, userId);
+    // Cache with composite key: guildId:userId
+    userDataCache.set(`${guildId}:${userId}`, data);
     return data;
   } catch (error) {
     console.error(`Error loading user ${userId} from DB:`, error);
@@ -152,22 +159,26 @@ async function loadUserFromDB(userId) {
 }
 
 /**
- * Save user data to MongoDB (replaces saveData)
+ * Save user data to MongoDB (GUILD-SCOPED, replaces saveData)
+ * @param {string} guildId - Guild ID for data isolation
+ * @param {string} userId - Discord user ID
  */
-async function saveUserToDB(userId) {
+async function saveUserToDB(guildId, userId) {
+  if (!guildId) return;
   try {
-    const cached = userDataCache.get(userId);
+    const cacheKey = `${guildId}:${userId}`;
+    const cached = userDataCache.get(cacheKey);
     if (!cached) return;
 
     // Update MongoDB with cached values
-    await economy.setCash(userId, cached.cash || 0);
+    await economy.setCash(guildId, userId, cached.cash || 0);
 
     // Handle bank separately if changed
-    const current = await economy.getBalance(userId);
+    const current = await economy.getBalance(guildId, userId);
     if (cached.bank !== undefined && cached.bank !== current.bank) {
       // Bank changed - we need to update it
       const Balance = require('./web/models/Balance');
-      const balance = await Balance.findOne({ discordId: userId });
+      const balance = await Balance.findOne({ guildId, discordId: userId });
       if (balance) {
         balance.bank = cached.bank;
         await balance.save();
@@ -175,10 +186,10 @@ async function saveUserToDB(userId) {
     }
 
     // Update timestamps if changed
-    if (cached.lastDaily) await economy.updateTimestamp(userId, 'lastDaily', new Date(cached.lastDaily));
-    if (cached.lastWork) await economy.updateTimestamp(userId, 'lastWork', new Date(cached.lastWork));
-    if (cached.lastCrime) await economy.updateTimestamp(userId, 'lastCrime', new Date(cached.lastCrime));
-    if (cached.lastRob) await economy.updateTimestamp(userId, 'lastRob', new Date(cached.lastRob));
+    if (cached.lastDaily) await economy.updateTimestamp(guildId, userId, 'lastDaily', new Date(cached.lastDaily));
+    if (cached.lastWork) await economy.updateTimestamp(guildId, userId, 'lastWork', new Date(cached.lastWork));
+    if (cached.lastCrime) await economy.updateTimestamp(guildId, userId, 'lastCrime', new Date(cached.lastCrime));
+    if (cached.lastRob) await economy.updateTimestamp(guildId, userId, 'lastRob', new Date(cached.lastRob));
 
   } catch (error) {
     console.error(`Error saving user ${userId} to DB:`, error);
@@ -187,72 +198,67 @@ async function saveUserToDB(userId) {
 
 /**
  * Legacy saveData function - now saves all cached data to MongoDB
+ * Note: This is a fallback; commands should save via economy service directly
  */
 async function saveData() {
   // Save all modified users to MongoDB
+  // Cache keys are now in format guildId:userId
   const promises = [];
-  for (const [userId] of userDataCache) {
-    promises.push(saveUserToDB(userId));
+  for (const [cacheKey] of userDataCache) {
+    const [guildId, userId] = cacheKey.split(':');
+    if (guildId && userId) {
+      promises.push(saveUserToDB(guildId, userId));
+    }
   }
   await Promise.all(promises);
 }
 
 /**
- * Initialize user data (async version)
+ * Initialize user data (GUILD-SCOPED, async version)
+ * @param {string} guildId - Guild ID for data isolation
+ * @param {string} userId - Discord user ID
  */
-async function initializeUserDataAsync(userId) {
-  const isNew = await economy.initializeUser(userId);
-  const data = await economy.getUserData(userId);
-  userDataCache.set(userId, data);
+async function initializeUserDataAsync(guildId, userId) {
+  if (!guildId) return false;
+  const isNew = await economy.initializeUser(guildId, userId);
+  const data = await economy.getUserData(guildId, userId);
+  userDataCache.set(`${guildId}:${userId}`, data);
   return isNew;
 }
 
 /**
- * Update leaderboard cache when a user's balance changes
+ * Update leaderboard cache when a user's balance changes (GUILD-SCOPED)
+ * @param {string} guildId - Guild ID to update leaderboard for
+ * @param {string} userId - Discord user ID
  */
-async function updateLeaderboardForUser(userId, guilds) {
-  if (!userId || !guilds) return;
+async function updateLeaderboardForUser(guildId, userId) {
+  if (!guildId || !userId) return;
 
   try {
-    const balance = await economy.getBalance(userId);
+    const balance = await economy.getBalance(guildId, userId);
     const totalMoney = balance.total;
 
-    // Update leaderboard for each guild the user is in
-    for (const [guildId, guild] of guilds) {
-      try {
-        const member = await guild.members.fetch(userId).catch(() => null);
-        if (member) {
-          await leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
-        }
-      } catch (err) {
-        // Silently skip if user not in guild
-      }
-    }
+    // Update leaderboard for this specific guild
+    await leaderboardCache.updateMoneyLeaderboard(guildId, userId, totalMoney);
   } catch (error) {
     console.error('Error updating leaderboard:', error);
   }
 }
 
 /**
- * Update game leaderboard when user wins
+ * Update game leaderboard when user wins (GUILD-SCOPED)
+ * @param {string} guildId - Guild ID to update leaderboard for
+ * @param {string} userId - Discord user ID
+ * @param {string} game - Game name
  */
-async function updateGameLeaderboardForUser(userId, game, guilds) {
-  if (!userId || !game || !guilds) return;
+async function updateGameLeaderboardForUser(guildId, userId, game) {
+  if (!guildId || !userId || !game) return;
 
   try {
-    const stats = await economy.getStats(userId);
+    const stats = await economy.getStats(guildId, userId);
     const wins = stats.wins?.[game] || 0;
 
-    for (const [guildId, guild] of guilds) {
-      try {
-        const member = await guild.members.fetch(userId).catch(() => null);
-        if (member) {
-          await leaderboardCache.updateGameLeaderboard(guildId, userId, game, wins);
-        }
-      } catch (err) {
-        // Silently skip if user not in guild
-      }
-    }
+    await leaderboardCache.updateGameLeaderboard(guildId, userId, game, wins);
   } catch (error) {
     console.error('Error updating game leaderboard:', error);
   }
@@ -448,8 +454,30 @@ async function handleItemCreationResponse(message, session) {
 
   // Check if we've completed all steps
   if (session.currentStep >= steps.length) {
-    // Finalize item creation
-    shopSystem.addItem(session.data);
+    // Finalize item creation using MongoDB-backed service
+    const guildId = session.guildId || message.guild?.id;
+    const itemData = {
+      name: session.data.name,
+      description: session.data.description,
+      price: session.data.price,
+      icon: session.data.emoji || '📦',
+      category: session.data.category,
+      stockRemaining: session.data.limitedStock ?? -1,
+      roleRequired: session.data.requiredRole || null,
+      roleGiven: session.data.rolesGiven || null,
+      roleRemoved: session.data.rolesRemoved || null,
+      inventory: true,
+      usable: true,
+      sellable: true,
+      tradable: true
+    };
+    
+    try {
+      await shopInventoryService.addOrUpdateItem(guildId, itemData);
+    } catch (err) {
+      console.error('Failed to add item via interactive creation:', err);
+      return message.reply('❌ Failed to create item. Please try again or use `!additem` command.');
+    }
 
     const embed = new EmbedBuilder()
       .setTitle("✅ Item Created Successfully!")
@@ -491,11 +519,12 @@ client.on('messageCreate', async (message) => {
   // ============================================================================
   await syncUserToMongoDB(message.author, message.guild);
 
-  // Initialize user data from MongoDB
-  if (!userDataCache.has(userId)) {
-    const isNew = await initializeUserDataAsync(userId);
+  // Initialize user data from MongoDB (GUILD-SCOPED)
+  const guildId = message.guild?.id;
+  if (guildId && !userDataCache.has(`${guildId}:${userId}`)) {
+    const isNew = await initializeUserDataAsync(guildId, userId);
     if (isNew) {
-      await updateLeaderboardForUser(userId, client.guilds.cache);
+      await updateLeaderboardForUser(guildId, userId);
     }
   }
 
@@ -531,9 +560,11 @@ client.on('messageCreate', async (message) => {
   🛍️ **Shop & Economy**
   - \`!shop\` – View available items
   - \`!buy <item>\` – Purchase an item
-  - \`!inventory\` – Check your items (shows expiration times for time-limited items)
+  - \`!inventory\` – Check your items
   - \`!use <item>\` – Use an item from inventory
-  - \`!sell @user <item>\` – Sell an item to another user (interactive trading)
+  - \`!sell <item> [qty]\` – Sell an item back to shop
+  - \`!iteminfo <item>\` – View detailed item info
+  - \`!trade @user\` – Initiate a trade
 
    **Economy**
   - \`!balance\` or \`!bal\` – Check your cash and bank balance
@@ -543,9 +574,13 @@ client.on('messageCreate', async (message) => {
   - \`!daily\` – Claim daily reward
 
   👑 **Admin/Trusted Only**
-  - \`!additem\` – Add new shop items (interactive)
-  - \`!removeitem <item name>\` – Remove an item from the shop
-  - \`!edititem <item name>\` – Edit an existing item
+  - \`!additem Name | Desc | Price | Icon | Stock | Inv | Usable | Sellable | Tradable\` – Add shop item
+  - \`!edititem <name> <prop> <value>\` – Edit item property
+  - \`!delitem <name>\` – Remove shop item
+  - \`!giveitem @user <item> [qty]\` – Give item to user
+  - \`!takeitem @user <item> [qty]\` – Remove item from user
+  - \`!resetinv <all|@user>\` – Reset inventories (user or whole server)
+  - \`!shoplist\` – List all shop items (admin view)
   - \`!addbal @user <amount>\` – Add balance to a user
   - \`!removebal @user <amount>\` – Remove balance from user
   - \`!resetuser @user\` – Reset a user's data
@@ -568,7 +603,9 @@ client.on('messageCreate', async (message) => {
     saveData,
     economy, // MongoDB-backed economy
     economyManagement, // Economy management service
-    shopService, // MongoDB-backed shop
+    shopSystem, // Legacy games/shop.js (in-memory + MongoDB)
+    shopService, // MongoDB-backed shop (legacy)
+    shopInventoryService, // New production-grade shop/inventory/trade service
     userCache, // User caching service
     guildCache, // Guild caching service
     itemCreationSessions,
@@ -588,17 +625,25 @@ client.on('messageCreate', async (message) => {
 
   // Execute economy management commands (admin only)
   if (!commandExecuted && client.commands.has('economy-management')) {
-    const ecoMgmtResult = await client.commands.get('economy-management').execute(message, args, client, commandContext);
-    if (ecoMgmtResult !== false) {
-      commandExecuted = true;
+    try {
+      const ecoMgmtResult = await client.commands.get('economy-management').execute(message, args, client, commandContext);
+      if (ecoMgmtResult !== false) {
+        commandExecuted = true;
+      }
+    } catch (err) {
+      // Economy management module error, continue to next handler
     }
   }
 
   // Execute admin commands
-  if (client.commands.has('admin')) {
-    const adminResult = await client.commands.get('admin').execute(message, args, client, commandContext);
-    if (adminResult !== false) {
-      commandExecuted = true;
+  if (!commandExecuted && client.commands.has('admin')) {
+    try {
+      const adminResult = await client.commands.get('admin').execute(message, args, client, commandContext);
+      if (adminResult !== false) {
+        commandExecuted = true;
+      }
+    } catch (err) {
+      // Admin module may fail for non-guild messages, ignore
     }
   }
 
@@ -610,11 +655,23 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // Execute shop commands
-  if (!commandExecuted && client.commands.has('shop')) {
-    const shopResult = await client.commands.get('shop').execute(message, args, client, commandContext);
-    if (shopResult !== false) {
+  // Execute new shop commands (shopCommands module - uses models/ShopItem, same as web panel)
+  if (!commandExecuted && client.commands.has('shopCommands')) {
+    const shopCmdResult = await client.commands.get('shopCommands').execute(message, args, client, commandContext);
+    if (shopCmdResult !== false) {
       commandExecuted = true;
+    }
+  }
+
+  // Execute shop admin commands (shopAdmin module)
+  if (!commandExecuted && client.commands.has('shopAdmin')) {
+    try {
+      const shopAdminResult = await client.commands.get('shopAdmin').execute(message, args, client, commandContext);
+      if (shopAdminResult !== false) {
+        commandExecuted = true;
+      }
+    } catch (err) {
+      // Shop admin module error, continue to next handler
     }
   }
 
@@ -653,9 +710,13 @@ client.on('messageCreate', async (message) => {
 
   // Execute game management commands
   if (!commandExecuted && client.commands.has('gamemanagement')) {
-    const gmResult = await client.commands.get('gamemanagement').execute(message, args, client, commandContext);
-    if (gmResult !== false) {
-      commandExecuted = true;
+    try {
+      const gmResult = await client.commands.get('gamemanagement').execute(message, args, client, commandContext);
+      if (gmResult !== false) {
+        commandExecuted = true;
+      }
+    } catch (err) {
+      // Game management module error, continue to next handler
     }
   }
   // Handle any remaining unprocessed commands
@@ -664,12 +725,12 @@ client.on('messageCreate', async (message) => {
   }
 
   // Process chat money rewards (only if not a command)
-  if (!commandExecuted && !message.content.startsWith('!')) {
+  if (!commandExecuted && !message.content.startsWith('!') && guildId) {
     const chatMoneyResult = await chatMoneyHandler.processMessage(message);
     // Silently award chat money without notification
     if (chatMoneyResult.awarded && chatMoneyResult.amount > 0) {
-      // Optionally update leaderboard
-      await updateLeaderboardForUser(message.author.id, client.guilds.cache);
+      // Optionally update leaderboard (GUILD-SCOPED)
+      await updateLeaderboardForUser(guildId, message.author.id);
     }
   }
 });

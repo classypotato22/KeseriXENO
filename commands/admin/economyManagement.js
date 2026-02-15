@@ -21,6 +21,10 @@ module.exports = {
     async execute(message, args, client, context) {
         const command = args[0]?.toLowerCase();
         const userId = message.author.id;
+
+        // Guard: requires guild context
+        if (!message.guild || !message.member) return false;
+
         const guildId = message.guild.id;
 
         // List of commands this module handles
@@ -43,7 +47,7 @@ module.exports = {
 
         // Check if user has admin permissions
         const isAdmin = message.guild.ownerId === userId || 
-                       message.member.permissions.has('Administrator');
+                       message.member.permissions?.has('Administrator');
 
         if (!isAdmin) {
             return message.reply("🚫 You need Administrator permissions to use economy management commands.");

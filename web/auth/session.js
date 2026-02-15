@@ -141,15 +141,32 @@ function requireAdmin(req, res, next) {
         return res.status(401).json({ error: 'Not authenticated' });
     }
 
-    // Check if user is admin
+    // Check if user is in the global admin list
     const adminIds = (process.env.ADMIN_IDS || '1391332039952830548').split(',');
-    const isAdmin = adminIds.includes(req.session.user.discordId) || req.session.user.isAdmin;
-
-    if (!isAdmin) {
-        return res.status(403).json({ error: 'Admin access required' });
+    if (adminIds.includes(req.session.user.discordId)) {
+        return next();
     }
 
-    next();
+    // Check if user has admin/owner permission in the requested guild
+    // Try req.params first, then parse from URL path (for router.use middleware)
+    let guildId = req.params.guildId || req.params.serverId;
+    if (!guildId) {
+        const match = req.originalUrl.match(/\/(\d{17,19})\b/);
+        if (match) guildId = match[1];
+    }
+    if (guildId && req.session.user.guilds) {
+        const guild = req.session.user.guilds.find(g => g.id === guildId);
+        if (guild && (guild.isAdmin || guild.owner)) {
+            return next();
+        }
+    }
+
+    // Fallback: check top-level isAdmin flag
+    if (req.session.user.isAdmin) {
+        return next();
+    }
+
+    return res.status(403).json({ error: 'Admin access required' });
 }
 
 /**

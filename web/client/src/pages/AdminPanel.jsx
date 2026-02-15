@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { GuildProvider } from '../hooks/useGuildContext';
 import AdminSidebar from '../components/AdminSidebar';
 import ServerDashboard from './ServerDashboard';
 import GameConfiguration from './GameConfiguration';
 import ChannelManagement from './ChannelManagement';
 import EconomyManagement from './EconomyManagement';
+import ShopManagement from './ShopManagement';
 import AuditLogs from './AuditLogs';
 import UserBans from './UserBans';
 import './AdminPanel.css';
@@ -24,6 +24,8 @@ function AdminPanel() {
                 return <ServerDashboard />;
             case 'economy':
                 return <EconomyManagement />;
+            case 'shop':
+                return <ShopManagement />;
             case 'games':
                 return <GameConfiguration />;
             case 'channels':
@@ -48,7 +50,6 @@ function AdminPanel() {
     };
 
     return (
-        <GuildProvider>
             <div className="admin-panel">
                 {/* Mobile Header */}
                 <header className="mobile-header">
@@ -81,7 +82,6 @@ function AdminPanel() {
                     {renderPage()}
                 </main>
             </div>
-        </GuildProvider>
     );
 }
 

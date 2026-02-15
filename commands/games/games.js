@@ -17,6 +17,12 @@ module.exports = {
       return false;
     }
 
+    // DM Guard - All game commands require a guild context
+    if (!message.guild) {
+      return message.reply("❌ Game commands can only be used in a server.");
+    }
+
+    const guildId = message.guild.id;
     const command = args[0].toLowerCase();
     const userId = message.author.id;
 
@@ -77,7 +83,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalance = await economy.getBalance(userId);
+      const userBalance = await economy.getBalance(guildId, userId);
       if (userBalance.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -89,7 +95,7 @@ module.exports = {
       }
 
       // Deduct bet from cash balance using MongoDB
-      await economy.deductCash(userId, betAmount, 'blackjack_bet');
+      await economy.deductCash(guildId, userId, betAmount, 'blackjack_bet');
       // Update cache for consistency
       if (userData[userId]) userData[userId].cash = userBalance.cash - betAmount;
 
@@ -190,8 +196,8 @@ module.exports = {
           if (gameResult.result === "win") {
             const winAmount = betAmount * 2;
             // Add winnings using MongoDB
-            await economy.addCash(userId, winAmount, 'blackjack_win');
-            const updatedBalance = await economy.getBalance(userId);
+            await economy.addCash(guildId, userId, winAmount, 'blackjack_win');
+            const updatedBalance = await economy.getBalance(guildId, userId);
             if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
             // Track wins
@@ -201,8 +207,8 @@ module.exports = {
             }
 
             // Update leaderboard cache
-            await updateLeaderboardForUser(userId, client.guilds.cache);
-            await updateGameLeaderboardForUser(userId, 'blackjack', client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
+            await updateGameLeaderboardForUser(guildId, userId, 'blackjack');
 
             const winEmbed = new EmbedBuilder()
               .setTitle("🎉 You Won!")
@@ -215,7 +221,7 @@ module.exports = {
             await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
             saveData();
           } else if (gameResult.result === "lose") {
-            const currentBalance = await economy.getBalance(userId);
+            const currentBalance = await economy.getBalance(guildId, userId);
             const loseEmbed = new EmbedBuilder()
               .setTitle("😞 You Lost!")
               .setDescription(
@@ -227,17 +233,17 @@ module.exports = {
             await gameMsg.reactions.removeAll().catch(() => { }); // Remove all reactions
 
             // Update leaderboard cache
-            await updateLeaderboardForUser(userId, client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
 
             saveData();
           } else if (gameResult.result === "tie") {
             // Refund bet using MongoDB
-            await economy.addCash(userId, betAmount, 'blackjack_tie');
-            const updatedBalance = await economy.getBalance(userId);
+            await economy.addCash(guildId, userId, betAmount, 'blackjack_tie');
+            const updatedBalance = await economy.getBalance(guildId, userId);
             if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
             // Update leaderboard cache
-            await updateLeaderboardForUser(userId, client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
 
             const tieEmbed = new EmbedBuilder()
               .setTitle("🤝 It's a Tie!")
@@ -262,7 +268,7 @@ module.exports = {
 
         // Only show timeout message if game didn't end normally
         if (!gameEnded && collected.size === 0) {
-          await economy.addCash(userId, betAmount, 'blackjack_timeout');
+          await economy.addCash(guildId, userId, betAmount, 'blackjack_timeout');
           if (userData[userId]) userData[userId].cash += betAmount;
           gameMsg.edit({ content: "⌛ Blackjack game timed out! Bet refunded.", embeds: [] })
             .then(() => gameMsg.reactions.removeAll().catch(() => { }))
@@ -294,7 +300,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceSM = await economy.getBalance(userId);
+      const userBalanceSM = await economy.getBalance(guildId, userId);
       if (userBalanceSM.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -321,11 +327,11 @@ module.exports = {
             userData[userId].wins.slotmachine = (userData[userId].wins.slotmachine || 0) + 1;
 
             // Update leaderboard cache
-            await updateLeaderboardForUser(userId, client.guilds.cache);
-            await updateGameLeaderboardForUser(userId, 'slotmachine', client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
+            await updateGameLeaderboardForUser(guildId, userId, 'slotmachine');
           } else {
             // Update leaderboard cache for loss
-            await updateLeaderboardForUser(userId, client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
           }
         }
 
@@ -385,7 +391,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceRL = await economy.getBalance(userId);
+      const userBalanceRL = await economy.getBalance(guildId, userId);
       if (userBalanceRL.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -397,12 +403,12 @@ module.exports = {
       }
 
       // Deduct bet using MongoDB
-      await economy.deductCash(userId, betAmount, 'roulette_bet');
+      await economy.deductCash(guildId, userId, betAmount, 'roulette_bet');
       // Update cache for consistency
       if (userData[userId]) userData[userId].cash = userBalanceRL.cash - betAmount;
 
       // Update leaderboard cache for bet deduction
-      await updateLeaderboardForUser(userId, client.guilds.cache);
+      await updateLeaderboardForUser(guildId, userId);
 
       const gameState = roulette.getActiveGame();
       let isFirstBet = false;
@@ -432,7 +438,7 @@ module.exports = {
         // Now place bet (after round is started)
         const betResult = roulette.placeBet(userId, betType, betAmount);
         if (!betResult.success) {
-          await economy.addCash(userId, betAmount, 'roulette_refund');
+          await economy.addCash(guildId, userId, betAmount, 'roulette_refund');
           if (userData[userId]) userData[userId].cash += betAmount;
           return;
         }
@@ -470,7 +476,7 @@ module.exports = {
               let totalPayout = 0;
               for (const [playerId, playerData] of results) {
                 if (playerData.netProfit > 0) {
-                  await economy.addCash(playerId, playerData.totalWin, 'roulette_win');
+                  await economy.addCash(guildId, playerId, playerData.totalWin, 'roulette_win');
                   if (userData[playerId]) {
                     userData[playerId].cash += playerData.totalWin;
                     if (!userData[playerId].wins) userData[playerId].wins = {};
@@ -478,8 +484,8 @@ module.exports = {
                   }
 
                   // Update leaderboard cache for winner
-                  await updateLeaderboardForUser(playerId, client.guilds.cache);
-                  await updateGameLeaderboardForUser(playerId, 'roulette', client.guilds.cache);
+                  await updateLeaderboardForUser(guildId, playerId);
+                  await updateGameLeaderboardForUser(guildId, playerId, 'roulette');
 
                   winnersText += `<@${playerId}> → +$${playerData.netProfit.toLocaleString()}\n`;
                   totalPayout += playerData.netProfit;
@@ -524,11 +530,11 @@ module.exports = {
         const elapsedSeconds = Math.floor((Date.now() - gameState.startTime) / 1000);
         if (elapsedSeconds >= 30) {
           // Timer expired, refund using MongoDB
-          await economy.addCash(userId, betAmount, 'roulette_refund');
+          await economy.addCash(guildId, userId, betAmount, 'roulette_refund');
           if (userData[userId]) userData[userId].cash += betAmount;
 
           // Update leaderboard cache for refund
-          await updateLeaderboardForUser(userId, client.guilds.cache);
+          await updateLeaderboardForUser(guildId, userId);
 
           return;
         }
@@ -536,11 +542,11 @@ module.exports = {
         // Place bet
         const betResult = roulette.placeBet(userId, betType, betAmount);
         if (!betResult.success) {
-          await economy.addCash(userId, betAmount, 'roulette_refund');
+          await economy.addCash(guildId, userId, betAmount, 'roulette_refund');
           if (userData[userId]) userData[userId].cash += betAmount;
 
           // Update leaderboard cache for refund
-          await updateLeaderboardForUser(userId, client.guilds.cache);
+          await updateLeaderboardForUser(guildId, userId);
 
           return;
         }
@@ -587,7 +593,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceRR = await economy.getBalance(userId);
+      const userBalanceRR = await economy.getBalance(guildId, userId);
       if (userBalanceRR.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -606,11 +612,11 @@ module.exports = {
       }
 
       // Deduct bet using MongoDB
-      await economy.deductCash(userId, betAmount, 'russian_bet');
+      await economy.deductCash(guildId, userId, betAmount, 'russian_bet');
       if (userData[userId]) userData[userId].cash = userBalanceRR.cash - betAmount;
 
       // Update leaderboard cache for bet deduction
-      await updateLeaderboardForUser(userId, client.guilds.cache);
+      await updateLeaderboardForUser(guildId, userId);
 
       const result = russian.play(betAmount);
 
@@ -621,7 +627,7 @@ module.exports = {
 
       if (result.won) {
         // Add winnings using MongoDB
-        await economy.addCash(userId, result.winnings, 'russian_win');
+        await economy.addCash(guildId, userId, result.winnings, 'russian_win');
         finalBalance = userBalanceRR.cash - betAmount + result.winnings;
         if (userData[userId]) userData[userId].cash = finalBalance;
         
@@ -636,8 +642,8 @@ module.exports = {
         }
 
         // Update leaderboard cache
-        await updateLeaderboardForUser(userId, client.guilds.cache);
-        await updateGameLeaderboardForUser(userId, 'russian', client.guilds.cache);
+        await updateLeaderboardForUser(guildId, userId);
+        await updateGameLeaderboardForUser(guildId, userId, 'russian');
       }
 
       const russianEmbed = new EmbedBuilder()
@@ -849,7 +855,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceDN = await economy.getBalance(userId);
+      const userBalanceDN = await economy.getBalance(guildId, userId);
       if (userBalanceDN.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -885,8 +891,8 @@ module.exports = {
           }
 
           // Update leaderboard cache
-          await updateLeaderboardForUser(userId, client.guilds.cache);
-          await updateGameLeaderboardForUser(userId, 'doubleornothing', client.guilds.cache);
+          await updateLeaderboardForUser(guildId, userId);
+          await updateGameLeaderboardForUser(guildId, userId, 'doubleornothing');
         }
 
         saveData();
@@ -895,7 +901,7 @@ module.exports = {
         console.error("Double or Nothing error:", error);
 
         // Refund the bet if game encounters an error using MongoDB
-        await economy.addCash(userId, betAmount, 'doubleornothing_error_refund');
+        await economy.addCash(guildId, userId, betAmount, 'doubleornothing_error_refund');
         if (userData[userId]) userData[userId].cash += betAmount;
 
         const errorEmbed = new EmbedBuilder()
@@ -935,7 +941,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceDice = await economy.getBalance(userId);
+      const userBalanceDice = await economy.getBalance(guildId, userId);
       if (userBalanceDice.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -953,7 +959,9 @@ module.exports = {
           betType,
           message,
           userData,
-          saveData
+          saveData,
+          economy,
+          guildId
         });
 
         if (result.success && result.isWin) {
@@ -962,7 +970,7 @@ module.exports = {
           userData[userId].wins.dice = (userData[userId].wins.dice || 0) + 1;
 
           // Update leaderboard cache
-          await updateLeaderboardForUser(userId, client.guilds.cache);
+          await updateLeaderboardForUser(guildId, userId);
         }
 
         return true;
@@ -1001,7 +1009,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceSpin = await economy.getBalance(userId);
+      const userBalanceSpin = await economy.getBalance(guildId, userId);
       if (userBalanceSpin.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -1027,7 +1035,7 @@ module.exports = {
           userData[userId].wins.luckyspin = (userData[userId].wins.luckyspin || 0) + 1;
 
           // Update leaderboard cache
-          await updateLeaderboardForUser(userId, client.guilds.cache);
+          await updateLeaderboardForUser(guildId, userId);
         }
 
         return true;
@@ -1070,7 +1078,7 @@ module.exports = {
       }
 
       // Get balance from MongoDB
-      const userBalanceMines = await economy.getBalance(userId);
+      const userBalanceMines = await economy.getBalance(guildId, userId);
       if (userBalanceMines.cash < betAmount) {
         const errorEmbed = new EmbedBuilder()
           .setTitle("💸 Insufficient Cash")
@@ -1080,7 +1088,7 @@ module.exports = {
       }
 
       // Deduct bet using MongoDB
-      await economy.deductCash(userId, betAmount, 'mines_bet');
+      await economy.deductCash(guildId, userId, betAmount, 'mines_bet');
       if (userData[userId]) userData[userId].cash = userBalanceMines.cash - betAmount;
 
       // Create game
@@ -1128,10 +1136,10 @@ module.exports = {
 
           if (result.success) {
             // Add winnings using MongoDB
-            await economy.addCash(userId, result.winAmount, 'mines_cashout');
-            const updatedBalance = await economy.getBalance(userId);
+            await economy.addCash(guildId, userId, result.winAmount, 'mines_cashout');
+            const updatedBalance = await economy.getBalance(guildId, userId);
             if (userData[userId]) userData[userId].cash = updatedBalance.cash;
-            await updateLeaderboardForUser(userId, client.guilds.cache);
+            await updateLeaderboardForUser(guildId, userId);
 
             const winEmbed = new EmbedBuilder()
               .setTitle('💰 Cashed Out!')
@@ -1157,7 +1165,7 @@ module.exports = {
 
         if (result.hitMine) {
           // Lost!
-          const currentBalance = await economy.getBalance(userId);
+          const currentBalance = await economy.getBalance(guildId, userId);
           const loseEmbed = new EmbedBuilder()
             .setTitle('💥 BOOM! You hit a mine!')
             .setDescription(
@@ -1172,8 +1180,8 @@ module.exports = {
         } else if (result.maxWin) {
           // All safe tiles revealed - max win!
           const winAmount = Math.floor(betAmount * result.multiplier);
-          await economy.addCash(userId, winAmount, 'mines_maxwin');
-          const updatedBalance = await economy.getBalance(userId);
+          await economy.addCash(guildId, userId, winAmount, 'mines_maxwin');
+          const updatedBalance = await economy.getBalance(guildId, userId);
           if (userData[userId]) userData[userId].cash = updatedBalance.cash;
 
           const winEmbed = new EmbedBuilder()
@@ -1213,7 +1221,7 @@ module.exports = {
           const game = mines.getGame(userId);
           if (game && game.revealed.size > 0) {
             const winAmount = Math.floor(betAmount * game.multiplier);
-            await economy.addCash(userId, winAmount, 'mines_timeout_cashout');
+            await economy.addCash(guildId, userId, winAmount, 'mines_timeout_cashout');
             if (userData[userId]) userData[userId].cash += winAmount;
 
             gameMsg.edit({
@@ -1221,7 +1229,7 @@ module.exports = {
               embeds: []
             }).catch(() => { });
           } else {
-            await economy.addCash(userId, betAmount, 'mines_timeout_refund');
+            await economy.addCash(guildId, userId, betAmount, 'mines_timeout_refund');
             if (userData[userId]) userData[userId].cash += betAmount;
             saveData();
             gameMsg.edit({
@@ -1247,7 +1255,7 @@ module.exports = {
         const result = duel.cancelChallenge(userId);
         if (result.success) {
           // Refund bet using MongoDB
-          await economy.addCash(userId, result.challenge.betAmount, 'duel_cancel_refund');
+          await economy.addCash(guildId, userId, result.challenge.betAmount, 'duel_cancel_refund');
           if (userData[userId]) userData[userId].cash += result.challenge.betAmount;
           return message.reply('❌ Duel cancelled! Your bet has been refunded.');
         }
@@ -1274,7 +1282,7 @@ module.exports = {
       }
 
       // Get challenger balance from MongoDB
-      const userBalanceDuel = await economy.getBalance(userId);
+      const userBalanceDuel = await economy.getBalance(guildId, userId);
       if (userBalanceDuel.cash < betAmount) {
         return message.reply(`❌ You don't have enough cash! You have $${userBalanceDuel.cash.toLocaleString()}`);
       }
@@ -1292,7 +1300,7 @@ module.exports = {
       }
 
       // Deduct challenger's bet using MongoDB
-      await economy.deductCash(userId, betAmount, 'duel_bet');
+      await economy.deductCash(guildId, userId, betAmount, 'duel_bet');
       if (userData[userId]) userData[userId].cash = userBalanceDuel.cash - betAmount;
 
       // Register with game manager
@@ -1341,7 +1349,7 @@ module.exports = {
           }
 
           // Deduct target's bet using MongoDB
-          await economy.deductCash(targetId, betAmount, 'duel_accept');
+          await economy.deductCash(guildId, targetId, betAmount, 'duel_accept');
           if (userData[targetId]) userData[targetId].cash -= betAmount;
 
           // Animate and execute duel
@@ -1356,9 +1364,9 @@ module.exports = {
           duelResult.challengerId = userId;
 
           // Award winner using MongoDB
-          await economy.addCash(duelResult.winnerId, duelResult.winAmount, 'duel_win');
+          await economy.addCash(guildId, duelResult.winnerId, duelResult.winAmount, 'duel_win');
           if (userData[duelResult.winnerId]) userData[duelResult.winnerId].cash += duelResult.winAmount;
-          await updateLeaderboardForUser(duelResult.winnerId, client.guilds.cache);
+          await updateLeaderboardForUser(guildId, duelResult.winnerId);
 
           // Show result
           const resultEmbed = duel.createResultEmbed(
@@ -1375,7 +1383,7 @@ module.exports = {
           duel.declineChallenge(targetId);
 
           // Refund challenger using MongoDB
-          await economy.addCash(userId, betAmount, 'duel_decline_refund');
+          await economy.addCash(guildId, userId, betAmount, 'duel_decline_refund');
           if (userData[userId]) userData[userId].cash += betAmount;
 
           await challengeMsg.edit({
@@ -1392,7 +1400,7 @@ module.exports = {
       reactionCollector.on('end', async (collected, reason) => {
         if (reason === 'time' && collected.size === 0) {
           // Timeout - refund challenger using MongoDB
-          await economy.addCash(userId, betAmount, 'duel_timeout_refund');
+          await economy.addCash(guildId, userId, betAmount, 'duel_timeout_refund');
           if (userData[userId]) userData[userId].cash += betAmount;
 
           challengeMsg.edit({
@@ -1430,7 +1438,7 @@ module.exports = {
         const buyIn = parseInt(args[2]) || poker.DEFAULT_BUY_IN;
 
         // Get balance from MongoDB
-        const userBalancePoker = await economy.getBalance(userId);
+        const userBalancePoker = await economy.getBalance(guildId, userId);
         if (userBalancePoker.cash < buyIn) {
           return message.reply(`❌ You need at least $${buyIn} to create a table!`);
         }
@@ -1441,7 +1449,7 @@ module.exports = {
         }
 
         // Deduct buy-in using MongoDB and join as host
-        await economy.deductCash(userId, buyIn, 'poker_buyin');
+        await economy.deductCash(guildId, userId, buyIn, 'poker_buyin');
         if (userData[userId]) userData[userId].cash = userBalancePoker.cash - buyIn;
         poker.joinTable(channelId, userId);
 
@@ -1491,7 +1499,7 @@ module.exports = {
         }
 
         // Get balance from MongoDB
-        const userBalancePokerJoin = await economy.getBalance(userId);
+        const userBalancePokerJoin = await economy.getBalance(guildId, userId);
         if (userBalancePokerJoin.cash < table.buyIn) {
           return message.reply(`❌ You need at least $${table.buyIn} to join!`);
         }
@@ -1502,7 +1510,7 @@ module.exports = {
         }
 
         // Deduct buy-in using MongoDB
-        await economy.deductCash(userId, table.buyIn, 'poker_join');
+        await economy.deductCash(guildId, userId, table.buyIn, 'poker_join');
         if (userData[userId]) userData[userId].cash = userBalancePokerJoin.cash - table.buyIn;
 
         gameManager.registerGame(userId, {
@@ -1523,7 +1531,7 @@ module.exports = {
         }
 
         if (result.refund) {
-          await economy.addCash(userId, result.refund, 'poker_leave_refund');
+          await economy.addCash(guildId, userId, result.refund, 'poker_leave_refund');
           if (userData[userId]) userData[userId].cash += result.refund;
         }
 
@@ -1672,7 +1680,7 @@ module.exports = {
 
         // Refund all players using MongoDB
         for (const [playerId, player] of table.players) {
-          await economy.addCash(playerId, player.chips, 'poker_close_refund');
+          await economy.addCash(guildId, playerId, player.chips, 'poker_close_refund');
           if (userData[playerId]) userData[playerId].cash += player.chips;
           gameManager.endGame(playerId, false);
         }

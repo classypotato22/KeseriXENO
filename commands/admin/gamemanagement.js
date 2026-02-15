@@ -1063,6 +1063,7 @@ function getGameIcon(gameId) {
  */
 function hasPermission(member, permissions) {
     if (!permissions || permissions.length === 0) return true;
+    if (!member?.permissions) return false;
     
     return permissions.some(perm => {
         if (perm === 'ADMINISTRATOR') return member.permissions.has(PermissionFlagsBits.Administrator);
@@ -1107,6 +1108,9 @@ module.exports = {
     async execute(message, args, client, context) {
         const commandName = args[0]?.toLowerCase().replace(/^!/, '');
         if (!commandName) return false;
+
+        // Guard: requires guild context
+        if (!message.guild || !message.member) return false;
         
         // Check if this is a game management command
         if (commands[commandName]) {

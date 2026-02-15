@@ -1,4 +1,4 @@
-import { useState, useCallback, createContext, useContext } from 'react';
+import { useState, useCallback, useEffect, createContext, useContext } from 'react';
 
 // Create context for guild selection
 const GuildContext = createContext(null);
@@ -12,6 +12,7 @@ export function GuildProvider({ children }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [botClientId, setBotClientId] = useState(null);
+    const [hasFetched, setHasFetched] = useState(false);
 
     // Fetch user's guilds
     const fetchGuilds = useCallback(async () => {
@@ -40,6 +41,7 @@ export function GuildProvider({ children }) {
             const data = await response.json();
             setGuilds(data.guilds || []);
             setBotClientId(data.botClientId || null);
+            setHasFetched(true);
             
             // Auto-select first guild that has the bot if none selected
             if (!selectedGuild && data.guilds?.length > 0) {
@@ -54,6 +56,13 @@ export function GuildProvider({ children }) {
             setLoading(false);
         }
     }, [selectedGuild]);
+
+    // Auto-fetch guilds on mount
+    useEffect(() => {
+        if (!hasFetched) {
+            fetchGuilds();
+        }
+    }, [hasFetched, fetchGuilds]);
 
     // Generate bot invite URL for a specific guild
     const getInviteUrl = useCallback((guildId) => {

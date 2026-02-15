@@ -1,24 +1,43 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useSocket } from '../hooks/useSocket'
+import { useGuildContext } from '../hooks/useGuildContext'
 import './Dashboard.css'
 
 function Dashboard() {
     const { user } = useAuth()
-    const { balance: liveBalance, connected } = useSocket()
+    const { selectedGuild } = useGuildContext()
+    const { balance: liveBalance, connected, refreshBalance } = useSocket()
     const [stats, setStats] = useState(null)
     const [history, setHistory] = useState([])
     const [loading, setLoading] = useState(true)
 
     useEffect(() => {
-        fetchData()
-    }, [])
+        if (selectedGuild?.id) {
+            fetchData(selectedGuild.id)
+            // Request live balance updates for this guild
+            refreshBalance(selectedGuild.id)
+        }
+    }, [selectedGuild?.id])
 
-    async function fetchData() {
+    // When live balance updates come in with stats, update stats too
+    useEffect(() => {
+        if (liveBalance && liveBalance.wins) {
+            setStats(prev => ({
+                ...prev,
+                ...liveBalance
+            }))
+        }
+    }, [liveBalance])
+
+    async function fetchData(guildId) {
+        if (!guildId) return
+        
+        setLoading(true)
         try {
             const [statsRes, historyRes] = await Promise.all([
-                fetch('/api/user/stats'),
-                fetch('/api/user/history?limit=10')
+                fetch(`/api/user/stats/${guildId}`),
+                fetch(`/api/user/history/${guildId}?limit=10`)
             ])
 
             if (statsRes.ok) {

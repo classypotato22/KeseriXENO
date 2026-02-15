@@ -1,12 +1,14 @@
 /**
- * Leaderboard Service (MongoDB-ONLY)
+ * Leaderboard Service (MongoDB-ONLY, GUILD-SCOPED)
  * 
  * ALL leaderboard data comes from MongoDB.
  * NO JSON files. NO in-memory fallbacks. NO file system access.
  * 
+ * GUILD-SCOPED: All queries filter by guildId to prevent cross-server data leakage.
+ * 
  * This module provides:
  * - Guild-specific leaderboards (for bot commands)
- * - Global leaderboards (for website)
+ * - Global leaderboards (for website - aggregates across all guilds)
  * - Real-time leaderboard updates via live MongoDB queries
  * 
  * GUARANTEE: Never returns "Unknown" for usernames - uses UserResolver
@@ -45,35 +47,41 @@ function assertConnected() {
     }
 }
 
+/**
+ * Validate guildId parameter
+ * @param {string} guildId 
+ */
+function assertGuildId(guildId) {
+    if (!guildId) {
+        throw new Error('guildId is required - leaderboard queries must be guild-scoped');
+    }
+}
+
 // ============================================================================
-// LEADERBOARD QUERIES (ALL FROM MONGODB - LIVE DATA)
+// LEADERBOARD QUERIES (ALL FROM MONGODB - GUILD-SCOPED)
 // ============================================================================
 
 /**
- * Get leaderboard for a guild and category
+ * Get leaderboard for a guild and category (GUILD-SCOPED)
  * ALWAYS queries MongoDB directly - NO JSON, NO pre-computed cache
  * GUARANTEE: Never returns "Unknown" for usernames
  * 
- * @param {string} guildId 
+ * @param {string} guildId - REQUIRED: The guild to query
  * @param {string} category - 'money', 'blackjack', 'slotmachine', etc.
- * @param {string[]} [memberIds] - Optional: filter to these member IDs
  * @param {number} [limit=100]
  * @returns {Promise<Array>}
  */
-async function getLeaderboard(guildId, category, memberIds = null, limit = 100) {
+async function getLeaderboard(guildId, category, limit = 100) {
     assertConnected();
+    assertGuildId(guildId);
     
     const Balance = getBalanceModel();
     const userResolver = getUserResolver();
 
-    if (category === 'money') {
-        // Money leaderboard uses aggregation for total (cash + bank)
-        const matchStage = memberIds && memberIds.length > 0
-            ? { discordId: { $in: memberIds } }
-            : {};
-
+    if (category === 'money' || category === 'total') {
+        // Money/total leaderboard uses aggregation for total (cash + bank)
         const results = await Balance.aggregate([
-            { $match: matchStage },
+            { $match: { guildId } },  // GUILD-SCOPED query
             {
                 $addFields: {
                     total: { $add: ['$cash', '$bank'] }
@@ -85,6 +93,7 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
             {
                 $project: {
                     discordId: 1,
+                    guildId: 1,
                     cash: 1,
                     bank: 1,
                     total: 1
@@ -100,6 +109,7 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
             const user = users.get(entry.discordId) || {};
             return {
                 discordId: entry.discordId,
+                guildId: entry.guildId,
                 userId: entry.discordId, // Backwards compat
                 username: user.username || `User #${entry.discordId.slice(-4)}`,
                 displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
@@ -108,6 +118,36 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
                 value: entry.total,
                 cash: entry.cash,
                 bank: entry.bank,
+                total: entry.total,
+                rank: index + 1
+            };
+        });
+    }
+
+    if (category === 'cash' || category === 'bank') {
+        // Cash-only or bank-only leaderboard
+        const results = await Balance.find({ guildId, [category]: { $gt: 0 } })
+            .sort({ [category]: -1 })
+            .limit(limit)
+            .lean();
+
+        const discordIds = results.map(r => r.discordId);
+        const users = await userResolver.resolveUsers(discordIds);
+
+        return results.map((entry, index) => {
+            const user = users.get(entry.discordId) || {};
+            return {
+                discordId: entry.discordId,
+                guildId: entry.guildId,
+                userId: entry.discordId,
+                username: user.username || `User #${entry.discordId.slice(-4)}`,
+                displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
+                avatar: user.avatar || null,
+                avatarUrl: user.avatarUrl || userResolver.getDefaultAvatarUrl(entry.discordId),
+                value: entry[category],
+                cash: entry.cash,
+                bank: entry.bank,
+                total: (entry.cash || 0) + (entry.bank || 0),
                 rank: index + 1
             };
         });
@@ -115,10 +155,7 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
 
     // Game wins leaderboard
     const sortField = `wins.${category}`;
-    const query = { [sortField]: { $gt: 0 } };
-    if (memberIds && memberIds.length > 0) {
-        query.discordId = { $in: memberIds };
-    }
+    const query = { guildId, [sortField]: { $gt: 0 } };  // GUILD-SCOPED query
 
     const results = await Balance.find(query)
         .sort({ [sortField]: -1 })
@@ -134,6 +171,7 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
         const user = users.get(entry.discordId) || {};
         return {
             discordId: entry.discordId,
+            guildId: entry.guildId,
             userId: entry.discordId,
             username: user.username || `User #${entry.discordId.slice(-4)}`,
             displayName: user.displayName || user.username || `User #${entry.discordId.slice(-4)}`,
@@ -146,15 +184,15 @@ async function getLeaderboard(guildId, category, memberIds = null, limit = 100) 
 }
 
 /**
- * Get user's rank in a leaderboard
+ * Get user's rank in a leaderboard (GUILD-SCOPED)
  * @param {string} guildId 
  * @param {string} discordId 
  * @param {string} category 
- * @param {string[]} [memberIds]
  * @returns {Promise<number|null>}
  */
-async function getUserRank(guildId, discordId, category, memberIds = null) {
-    const entries = await getLeaderboard(guildId, category, memberIds);
+async function getUserRank(guildId, discordId, category) {
+    assertGuildId(guildId);
+    const entries = await getLeaderboard(guildId, category);
     const entry = entries.find(e => e.discordId === discordId);
     return entry ? entry.rank : null;
 }

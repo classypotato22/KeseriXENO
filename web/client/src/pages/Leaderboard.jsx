@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useSocket } from '../hooks/useSocket'
 import { useUserCache } from '../hooks/useUserCache'
+import { useGuildContext } from '../hooks/useGuildContext'
 import './Leaderboard.css'
 
 function Leaderboard() {
-    const { subscribeToLeaderboard, unsubscribeFromLeaderboard } = useSocket()
+    const { subscribeToLeaderboard, unsubscribeFromLeaderboard, leaderboardUpdate } = useSocket()
     const { hydrateCache, resolveUser, getAvatarUrl } = useUserCache()
+    const { selectedGuild } = useGuildContext()
     const [leaderboard, setLeaderboard] = useState([])
     const [type, setType] = useState('total')
     const [loading, setLoading] = useState(true)
@@ -16,13 +18,54 @@ function Leaderboard() {
     }, [])
 
     useEffect(() => {
-        fetchLeaderboard()
-    }, [type])
+        if (selectedGuild?.id) {
+            fetchLeaderboard(selectedGuild.id)
+        }
+    }, [type, selectedGuild?.id])
 
-    async function fetchLeaderboard() {
+    // Realtime leaderboard updates
+    useEffect(() => {
+        if (!leaderboardUpdate) return
+        if (leaderboardUpdate.guildId && leaderboardUpdate.guildId !== selectedGuild?.id) return
+
+        // Full leaderboard replacement
+        if (leaderboardUpdate.leaderboard) {
+            hydrateCache(leaderboardUpdate.leaderboard)
+            setLeaderboard(leaderboardUpdate.leaderboard)
+            return
+        }
+
+        // Single user update — update in place and re-sort
+        if (leaderboardUpdate.discordId) {
+            setLeaderboard(prev => {
+                const updated = prev.map(entry => {
+                    if (entry.discordId === leaderboardUpdate.discordId) {
+                        return {
+                            ...entry,
+                            cash: leaderboardUpdate.cash,
+                            bank: leaderboardUpdate.bank,
+                            total: leaderboardUpdate.total
+                        }
+                    }
+                    return entry
+                })
+
+                // Re-sort based on current type
+                const sortKey = type === 'cash' ? 'cash' : type === 'bank' ? 'bank' : 'total'
+                updated.sort((a, b) => (b[sortKey] || 0) - (a[sortKey] || 0))
+
+                // Re-assign ranks
+                return updated.map((entry, index) => ({ ...entry, rank: index + 1 }))
+            })
+        }
+    }, [leaderboardUpdate, selectedGuild?.id, type])
+
+    async function fetchLeaderboard(guildId) {
+        if (!guildId) return
+        
         setLoading(true)
         try {
-            const res = await fetch(`/api/leaderboard?type=${type}&limit=25`)
+            const res = await fetch(`/api/leaderboard/${guildId}?type=${type}&limit=25`)
             if (res.ok) {
                 const data = await res.json()
                 const entries = data.leaderboard || []

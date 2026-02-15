@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './hooks/useAuth'
+import { GuildProvider } from './hooks/useGuildContext'
 import Layout from './components/Layout'
 import Home from './pages/Home'
 import Dashboard from './pages/Dashboard'
@@ -34,7 +35,11 @@ function App() {
     <AuthProvider>
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route element={<Layout />}>
+        <Route element={
+          <GuildProvider>
+            <Layout />
+          </GuildProvider>
+        }>
           <Route
             path="/dashboard"
             element={

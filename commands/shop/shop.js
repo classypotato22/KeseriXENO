@@ -5,16 +5,41 @@ module.exports = {
   description: 'Shop and inventory management commands',
   category: 'economy',
   
-  async execute(message, args, client, { shopSystem, userData, saveData, handleRoleChanges, findMatchingItems, createItemSuggestionEmbed, extractRoleId, updateLeaderboardForUser }) {
+  async execute(message, args, client, { shopSystem, userData, saveData, handleRoleChanges, findMatchingItems, createItemSuggestionEmbed, extractRoleId, updateLeaderboardForUser, economy }) {
     const command = args[0].toLowerCase();
     const userId = message.author.id;
+
+    // DM Guard - All shop commands require a guild context
+    if (!message.guild) {
+      return message.reply("❌ Shop commands can only be used in a server.");
+    }
+
+    const guildId = message.guild.id;
+
+    // Guard: if shopSystem isn't loaded, treat as empty shop
+    if (!shopSystem || !shopSystem.shop) {
+      if (command === "!shop") {
+        const emptyEmbed = new EmbedBuilder()
+          .setTitle("🛍️ Server Shop")
+          .setDescription("This server's shop is empty!\nAn admin can add items with `!additem`.")
+          .setColor(0xf39c12)
+          .setFooter({ text: "Use !additem to stock the shop" });
+        return message.reply({ embeds: [emptyEmbed] });
+      }
+      return message.reply("❌ The shop is not set up yet. Ask an admin to add items with `!additem`.");
+    }
 
     // 🛍️ View shop
     if (command === "!shop") {
       const availableItems = Object.entries(shopSystem.shop);
 
       if (availableItems.length === 0) {
-        return message.reply("🛍️ Shop is empty!");
+        const emptyEmbed = new EmbedBuilder()
+          .setTitle("🛍️ Server Shop")
+          .setDescription("This server's shop is empty!\nAn admin can add items with `!additem`.")
+          .setColor(0xf39c12)
+          .setFooter({ text: "Use !additem to stock the shop" });
+        return message.reply({ embeds: [emptyEmbed] });
       }
 
       let msg = "**🛒 Shop Items:**\n";
@@ -50,11 +75,15 @@ module.exports = {
         if (!foundItem) return message.reply("❌ Item not found.");
 
         const price = foundItem.item.price;
-        if (userData[userId].cash < price) {
+        
+        // Get balance from MongoDB (guild-scoped)
+        const userBalance = await economy.getBalance(guildId, userId);
+        
+        if (userBalance.cash < price) {
           return message.reply("💸 Not enough cash!");
         }
 
-        const userTotalBalance = userData[userId].cash + userData[userId].bank;
+        const userTotalBalance = userBalance.cash + userBalance.bank;
         const userRoles = message.member.roles.cache;
         const result = shopSystem.buyItem(userId, selectedItem, userTotalBalance, userRoles, message.guild);
         
@@ -62,11 +91,11 @@ module.exports = {
           return message.reply(result.message);
         }
 
-        userData[userId].cash -= price;
-        saveData();
+        // Deduct cash using economy service (guild-scoped)
+        await economy.deductCash(guildId, userId, price, 'shop_purchase');
         
         // Update leaderboard cache
-        await updateLeaderboardForUser(userId, client.guilds.cache);
+        await updateLeaderboardForUser(guildId, userId);
 
         // Enhanced usable system handling
         if (result.immediateUse) {

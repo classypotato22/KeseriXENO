@@ -3,11 +3,18 @@
  * 
  * Audit log for all economy transactions.
  * Uses TTL index for automatic cleanup of old records.
+ * 
+ * GUILD-SCOPED: All transactions are partitioned by guildId.
  */
 
 const mongoose = require('mongoose');
 
 const transactionSchema = new mongoose.Schema({
+    guildId: {
+        type: String,
+        required: true,
+        index: true
+    },
     discordId: {
         type: String,
         required: true,
@@ -42,10 +49,6 @@ const transactionSchema = new mongoose.Schema({
         type: String,
         default: null
     },
-    guildId: {
-        type: String,
-        default: null
-    },
     channelId: {
         type: String,
         default: null
@@ -57,12 +60,16 @@ const transactionSchema = new mongoose.Schema({
 // TTL index - delete transactions older than 90 days
 transactionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60 });
 
-// Index for user history queries
-transactionSchema.index({ discordId: 1, createdAt: -1 });
+// Guild-scoped index for user history queries
+transactionSchema.index({ guildId: 1, discordId: 1, createdAt: -1 });
 
-// Static method to log transaction
+// Static method to log transaction (GUILD-SCOPED)
 transactionSchema.statics.log = async function (data) {
+    if (!data.guildId) {
+        console.warn('Transaction.log called without guildId - this may indicate a bug');
+    }
     return this.create({
+        guildId: data.guildId,
         discordId: data.discordId,
         type: data.type,
         amount: data.amount,
@@ -71,16 +78,17 @@ transactionSchema.statics.log = async function (data) {
         balanceBefore: data.balanceBefore,
         balanceAfter: data.balanceAfter,
         relatedUserId: data.relatedUserId || null,
-        guildId: data.guildId || null,
         channelId: data.channelId || null
     });
 };
 
-// Static method to get user transaction history
-transactionSchema.statics.getUserHistory = async function (discordId, options = {}) {
+// Static method to get user transaction history (GUILD-SCOPED)
+transactionSchema.statics.getUserHistory = async function (guildId, discordId, options = {}) {
+    if (!guildId) throw new Error('guildId is required for getUserHistory');
+    
     const { limit = 20, skip = 0, type = null, game = null } = options;
 
-    const query = { discordId };
+    const query = { guildId, discordId };
     if (type) query.type = type;
     if (game) query.game = game;
 
@@ -91,17 +99,20 @@ transactionSchema.statics.getUserHistory = async function (discordId, options = 
         .lean();
 };
 
-// Static method to get transaction summary
-transactionSchema.statics.getSummary = async function (discordId, days = 7) {
+// Static method to get transaction summary (GUILD-SCOPED)
+transactionSchema.statics.getSummary = async function (guildId, discordId, days = 7) {
+    if (!guildId) throw new Error('guildId is required for getSummary');
+    
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
     return this.aggregate([
-        {
-            $match: {
-                discordId,
-                createdAt: { $gte: startDate }
-            }
+        { 
+            $match: { 
+                guildId, 
+                discordId, 
+                createdAt: { $gte: startDate } 
+            } 
         },
         {
             $group: {
