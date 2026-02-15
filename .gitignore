@@ -40,3 +40,5 @@ coverage/
 
 # Ignore test output
 test-output/
+
+START_HERE.md
